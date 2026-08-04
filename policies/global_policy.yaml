@@ -1,0 +1,65 @@
+# Global Policy（优先级：Constitution > Human Override > Competition > Global > Domain > Goal > Experiment > Agent）
+version: 1
+
+priority_order:
+  - constitution
+  - human_override
+  - competition_rules
+  - global
+  - domain
+  - goal
+  - experiment
+  - agent_suggestion
+
+# 动作级规则：按 (action, path_pattern) 匹配；层内按 specificity 取最近匹配。
+action_rules:
+  - id: never_modify_constitution
+    action: write
+    path_patterns: ["constitution/**"]
+    verdict: deny
+    risk_level: L5
+
+  - id: never_modify_evaluation_core
+    action: write
+    path_patterns:
+      - "**/evaluation/**"
+      - "**/lithobench/**"
+      - "**/pyilt/evaluation.py"
+      - "**/config/lithosimple.txt"
+    verdict: deny
+    risk_level: L5
+
+  - id: default_allow_read
+    action: read
+    path_patterns: ["**"]
+    verdict: allow
+
+  - id: default_write_scope
+    action: write
+    path_patterns:
+      - "**/dev/**"
+      - "**/losses/**"
+      - "**/configs/**"
+      - "**/config/*.yaml"
+      - "**/config/*.json"
+    verdict: allow
+    risk_level: L1
+
+  - id: default_deny_write
+    action: write
+    path_patterns: ["**"]
+    verdict: deny
+    risk_level: L2
+    description: "未显式放行的写操作默认拒绝；由实验计划经 ApprovalGate 升级"
+
+tool_permissions:
+  - filesystem.read
+  - filesystem.write_scoped
+  - git.diff
+  - git.status
+  - git.log
+  - git.worktree
+  - training.run
+  - evaluation.run
+  - registry.insert
+  - registry.query

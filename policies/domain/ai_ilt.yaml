@@ -1,0 +1,70 @@
+# Domain Policy: ai_ilt（ILT 领域默认）
+# 该文件同时是 domain_adapters/ai_ilt/policy.yaml 的权威来源（保持内容一致）。
+version: 1
+domain: ai_ilt
+
+repo_root: "../codes/lithobench-main"
+framework_root: "."
+
+# ---- 默认 goal 参数（kickoff 的默认值来源）----
+default_goal:
+  primary_metric: { name: EPE, direction: minimize, target: null, min_improvement: 0.02 }
+  secondary_metrics:
+    - { name: L2, direction: minimize, max_standalone_regress: 0.10 }
+    - { name: PVB, direction: minimize, max_standalone_regress: 0.05 }
+  hard_constraints:
+    - { name: runtime_ms, max: 30000 }
+    - { name: peak_memory_gb, max: 22 }
+  primary_floor: { EPE: null }
+  stop_policy: { no_improvement_rounds: 3 }
+
+trade_rules:
+  - id: primary_gain_offsets_secondary
+    trigger: { metric: EPE, improve_at_least: 0.05 }
+    allow: { regress: { L2: 0.10, PVB: 0.10 } }
+  - id: secondary_gain_offsets_primary
+    trigger: { metric: [L2, PVB], improve_at_least: 0.10 }
+    allow: { regress: { EPE: 0.01 } }
+
+# ---- 领域入口 ----
+train_entrypoint: "lithobench/train.py"
+test_entrypoint: "lithobench/test.py"
+default_benchmark: "MetalSet"
+default_image_size: 512
+default_batch_size: 4
+default_epochs: 2
+default_output: "dev"
+
+# ---- Baseline 候选（dev/ 下的模型变体）----
+model_variants:
+  - { file: "dev/KAUNetILT.py",      alias: "KAUNetILT" }
+  - { file: "dev/KANE2EILT.py",      alias: "KANE2EILT" }
+  - { file: "dev/KANE2EILTV3.py",    alias: "KANE2EILTV3" }
+  - { file: "dev/KAGNE2EILT.py",     alias: "KAGNE2EILT" }
+  - { file: "dev/KAGNE2EILTV3.py",   alias: "KAGNE2EILTV3" }
+  - { file: "dev/KAGNE2EILTV40.py",  alias: "KAGNE2EILTV40" }
+  - { file: "dev/KAGNE2EILTV41.py",  alias: "KAGNE2EILTV41" }
+  - { file: "dev/KAGNE2EILTV42.py",  alias: "KAGNE2EILTV42" }
+  - { file: "dev/MorphKANILT.py",    alias: "MorphKANILT" }
+  - { file: "dev/MorphKANILTV1.py",  alias: "MorphKANILTV1" }
+  - { file: "dev/MorphKANILTV2.py",  alias: "MorphKANILTV2" }
+  - { file: "dev/MorphBSplineILT.py", alias: "MorphBSplineILT" }
+  - { file: "dev/swin.py",           alias: "SwinILT" }
+
+# ---- 受控训练参数白名单（配置级可调）----
+tunable_params:
+  train:
+    - { name: "epochs", type: int, min: 1, max: 100 }
+    - { name: "batch_size", type: int, min: 1, max: 32 }
+    - { name: "njobs", type: int, min: 0, max: 16 }
+    - { name: "pretrain", type: bool }
+    - { name: "lr", type: float, min: 0.0 }
+    - { name: "weight_decay", type: float, min: 0.0 }
+  test:
+    - { name: "shots", type: bool }
+    - { name: "no_finetune", type: bool }
+
+# ---- 不可变训练条件（不得被候选覆盖）----
+frozen_train_conditions:
+  benchmark: "MetalSet"
+  seed: 2026

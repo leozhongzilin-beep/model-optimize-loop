@@ -1,0 +1,218 @@
+{
+  "$defs": {
+    "FalsificationRule": {
+      "description": "结构化证伪条件 —— decision_engine 用其确定性判定 hypothesis outcome。\n\n- relative_improve_lt: 相对改善 < value 即证伪 (minimize)\n- relative_regress_gt: 相对退化 > value 即证伪\n- absolute_exceed:     绝对指标值 > value 即证伪 (minimize)",
+      "properties": {
+        "metric": {
+          "title": "Metric",
+          "type": "string"
+        },
+        "condition": {
+          "enum": [
+            "relative_improve_lt",
+            "relative_regress_gt",
+            "absolute_exceed"
+          ],
+          "title": "Condition",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value"
+        }
+      },
+      "required": [
+        "metric",
+        "condition"
+      ],
+      "title": "FalsificationRule",
+      "type": "object"
+    },
+    "HypothesisBlock": {
+      "properties": {
+        "observation": {
+          "title": "Observation",
+          "type": "string"
+        },
+        "diagnosis": {
+          "title": "Diagnosis",
+          "type": "string"
+        },
+        "hypothesis": {
+          "title": "Hypothesis",
+          "type": "string"
+        },
+        "change": {
+          "title": "Change",
+          "type": "string"
+        },
+        "expected_outcome": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Expected Outcome",
+          "type": "object"
+        },
+        "falsification_condition": {
+          "title": "Falsification Condition",
+          "type": "string"
+        },
+        "falsification_rules": {
+          "items": {
+            "$ref": "#/$defs/FalsificationRule"
+          },
+          "title": "Falsification Rules",
+          "type": "array"
+        }
+      },
+      "required": [
+        "observation",
+        "diagnosis",
+        "hypothesis",
+        "change",
+        "falsification_condition"
+      ],
+      "title": "HypothesisBlock",
+      "type": "object"
+    },
+    "VariablesChanged": {
+      "properties": {
+        "primary": {
+          "default": 1,
+          "minimum": 0,
+          "title": "Primary",
+          "type": "integer"
+        },
+        "total": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Total"
+        },
+        "exploratory": {
+          "default": false,
+          "title": "Exploratory",
+          "type": "boolean"
+        }
+      },
+      "title": "VariablesChanged",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "experiment_id": {
+      "title": "Experiment Id",
+      "type": "string"
+    },
+    "parent_run_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Parent Run Id"
+    },
+    "goal_id": {
+      "default": "GOAL-ILT-001",
+      "title": "Goal Id",
+      "type": "string"
+    },
+    "type": {
+      "enum": [
+        "BASELINE_REPRODUCTION",
+        "HYPERPARAMETER_SEARCH",
+        "ARCHITECTURE_CHANGE",
+        "LOSS_CHANGE",
+        "TRAINING_STRATEGY_CHANGE",
+        "BUG_FIX",
+        "RESOURCE_OPTIMIZATION",
+        "ABLATION",
+        "REPRODUCIBILITY_CHECK",
+        "CONFIRMATION_RUN"
+      ],
+      "title": "Type",
+      "type": "string"
+    },
+    "risk_level": {
+      "default": "L1",
+      "enum": [
+        "L0",
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5"
+      ],
+      "title": "Risk Level",
+      "type": "string"
+    },
+    "hypothesis_block": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HypothesisBlock"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "variables_changed": {
+      "$ref": "#/$defs/VariablesChanged"
+    },
+    "changes": {
+      "additionalProperties": true,
+      "title": "Changes",
+      "type": "object"
+    },
+    "description": {
+      "default": "",
+      "title": "Description",
+      "type": "string"
+    },
+    "seeds": {
+      "items": {
+        "type": "integer"
+      },
+      "title": "Seeds",
+      "type": "array"
+    },
+    "created_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Created At"
+    }
+  },
+  "required": [
+    "experiment_id",
+    "type"
+  ],
+  "title": "candidate (model-optimize-loop)",
+  "type": "object"
+}

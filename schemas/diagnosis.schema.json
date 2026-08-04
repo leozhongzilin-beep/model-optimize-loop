@@ -1,0 +1,79 @@
+{
+  "$defs": {
+    "Finding": {
+      "properties": {
+        "type": {
+          "default": "NEUTRAL",
+          "enum": [
+            "POSITIVE",
+            "NEGATIVE",
+            "NEUTRAL",
+            "RISK"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "claim": {
+          "title": "Claim",
+          "type": "string"
+        },
+        "evidence": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence",
+          "type": "array"
+        },
+        "confidence": {
+          "default": 0.5,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Confidence",
+          "type": "number"
+        }
+      },
+      "required": [
+        "claim"
+      ],
+      "title": "Finding",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "experiment_id": {
+      "title": "Experiment Id",
+      "type": "string"
+    },
+    "summary": {
+      "title": "Summary",
+      "type": "string"
+    },
+    "findings": {
+      "items": {
+        "$ref": "#/$defs/Finding"
+      },
+      "title": "Findings",
+      "type": "array"
+    },
+    "risks": {
+      "items": {
+        "$ref": "#/$defs/Finding"
+      },
+      "title": "Risks",
+      "type": "array"
+    },
+    "next_hypotheses": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Next Hypotheses",
+      "type": "array"
+    }
+  },
+  "required": [
+    "experiment_id",
+    "summary"
+  ],
+  "title": "diagnosis (model-optimize-loop)",
+  "type": "object"
+}

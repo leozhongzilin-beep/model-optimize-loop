@@ -1,0 +1,83 @@
+"""M7 state_manager 测试 (PRD §6 M7)。"""
+
+import pytest
+
+from orchestration.state_manager import StateManager
+
+
+def test_valid_transition_updates_active_run(tmp_path):
+    sm = StateManager(tmp_path)
+    sm.transition("IDLE", "LOAD_CONTEXT", {"experiment_id": "EXP-0042"})
+    run = sm.restore()
+    assert run["state"] == "LOAD_CONTEXT"
+    assert run["previous_state"] == "IDLE"
+    assert run["experiment_id"] == "EXP-0042"
+
+
+def test_invalid_transition_rejected(tmp_path):
+    sm = StateManager(tmp_path)
+    with pytest.raises(ValueError):
+        sm.transition("IDLE", "RUN_TRAINING")
+
+
+def test_restore_none_when_no_active_run(tmp_path):
+    sm = StateManager(tmp_path)
+    assert sm.restore() is None
+
+
+def test_loop_progression(tmp_path):
+    sm = StateManager(tmp_path)
+    path = [
+        ("IDLE", "LOAD_CONTEXT"),
+        ("LOAD_CONTEXT", "VALIDATE_GOAL"),
+        ("VALIDATE_GOAL", "SELECT_BASELINE"),
+        ("SELECT_BASELINE", "FORM_HYPOTHESIS"),
+        ("FORM_HYPOTHESIS", "CREATE_PLAN"),
+        ("CREATE_PLAN", "CREATE_WORKSPACE"),
+        ("CREATE_WORKSPACE", "APPLY_CHANGES"),
+        ("APPLY_CHANGES", "PREFLIGHT_REVIEW"),
+        ("PREFLIGHT_REVIEW", "RUN_TRAINING"),
+        ("RUN_TRAINING", "RUN_EVALUATION"),
+        ("RUN_EVALUATION", "ANALYZE_RESULTS"),
+        ("ANALYZE_RESULTS", "POST_RUN_REVIEW"),
+        ("POST_RUN_REVIEW", "DECIDE"),
+        ("DECIDE", "WRITE_MEMORY"),
+        ("WRITE_MEMORY", "UPDATE_STATE"),
+        ("UPDATE_STATE", "NEXT_LOOP"),
+    ]
+    for f, t in path:
+        sm.transition(f, t)
+    assert sm.restore()["state"] == "NEXT_LOOP"
+
+
+def test_preflight_reject_revise_plan(tmp_path):
+    sm = StateManager(tmp_path)
+    sm.transition("PREFLIGHT_REVIEW", "CREATE_PLAN")  # 修订计划
+    assert sm.restore()["state"] == "CREATE_PLAN"
+    sm.transition("CREATE_PLAN", "CREATE_WORKSPACE")
+    assert sm.restore()["state"] == "CREATE_WORKSPACE"
+
+
+def test_rollback_to_idle(tmp_path):
+    sm = StateManager(tmp_path)
+    sm.transition("RUN_TRAINING", "ROLLBACK")
+    sm.transition("ROLLBACK", "IDLE")
+    assert sm.restore()["state"] == "IDLE"
+
+
+def test_save_and_load_state_roundtrip(tmp_path):
+    sm = StateManager(tmp_path)
+    from orchestration.schema import BestRun, ResearchState
+
+    state = ResearchState(
+        goal_id="GOAL-ILT-001",
+        best_run=BestRun(experiment_id="EXP-0042", metrics={"EPE": 5.1}),
+        iterations_used=3,
+        gpu_hours_used=4.5,
+    )
+    sm.save_state(state)
+    loaded = sm.load_state()
+    assert loaded.goal_id == "GOAL-ILT-001"
+    assert loaded.best_run.experiment_id == "EXP-0042"
+    assert loaded.iterations_used == 3
+    assert loaded.gpu_hours_used == 4.5

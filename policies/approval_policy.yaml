@@ -1,0 +1,26 @@
+# Approval Policy：风险等级 → 审批要求（Spec §9.4）
+version: 1
+
+mode: risk_based
+
+risk_levels:
+  L0: { required: never, human: false }
+  L1: { required: never, human: false }
+  L2: { required: policy, human: false }
+  L3: { required: recommended, human: true }
+  L4: { required: mandatory, human: true }
+  L5: { required: hard_deny, human: false }
+
+# approval_mode 覆盖：risk_based（默认）/ manual（L3+ 一律等人工）
+human_override_file: state/human_override.json
+
+# 人工审批点（Spec §22.1）
+mandatory_approval_actions:
+  - first_architecture_modification
+  - data_augmentation_semantics
+  - inference_logic
+  - exceed_single_run_budget
+  - delete_registered_artifact
+  - merge_candidate_to_main
+  - modify_constitution
+  - write_paper_main_table

@@ -1,0 +1,140 @@
+{
+  "properties": {
+    "experiment_id": {
+      "title": "Experiment Id",
+      "type": "string"
+    },
+    "parent_run_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Parent Run Id"
+    },
+    "goal_id": {
+      "title": "Goal Id",
+      "type": "string"
+    },
+    "type": {
+      "enum": [
+        "BASELINE_REPRODUCTION",
+        "HYPERPARAMETER_SEARCH",
+        "ARCHITECTURE_CHANGE",
+        "LOSS_CHANGE",
+        "TRAINING_STRATEGY_CHANGE",
+        "BUG_FIX",
+        "RESOURCE_OPTIMIZATION",
+        "ABLATION",
+        "REPRODUCIBILITY_CHECK",
+        "CONFIRMATION_RUN"
+      ],
+      "title": "Type",
+      "type": "string"
+    },
+    "risk_level": {
+      "default": "L1",
+      "enum": [
+        "L0",
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5"
+      ],
+      "title": "Risk Level",
+      "type": "string"
+    },
+    "hypothesis": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Hypothesis"
+    },
+    "changes": {
+      "additionalProperties": true,
+      "title": "Changes",
+      "type": "object"
+    },
+    "changed_files": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Changed Files",
+      "type": "array"
+    },
+    "expected_metrics": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Expected Metrics",
+      "type": "object"
+    },
+    "success_condition": {
+      "default": "",
+      "title": "Success Condition",
+      "type": "string"
+    },
+    "failure_condition": {
+      "default": "",
+      "title": "Failure Condition",
+      "type": "string"
+    },
+    "rollback_strategy": {
+      "default": "git checkout -- changed files + worktree delete",
+      "title": "Rollback Strategy",
+      "type": "string"
+    },
+    "estimated_gpu_hours": {
+      "default": 0.0,
+      "title": "Estimated Gpu Hours",
+      "type": "number"
+    },
+    "approval_required": {
+      "default": false,
+      "title": "Approval Required",
+      "type": "boolean"
+    },
+    "workspace": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Workspace"
+    },
+    "created_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Created At"
+    }
+  },
+  "required": [
+    "experiment_id",
+    "goal_id",
+    "type"
+  ],
+  "title": "experiment_plan (model-optimize-loop)",
+  "type": "object"
+}

@@ -1,0 +1,55 @@
+# 可复现性规则（强制性，非建议性）
+version: 1
+
+rules:
+  - id: record_seed
+    description: 每次运行必须记录随机种子；结构改动若单 seed 必须明确标记为未统计确认。
+    enforced_by: preflight.seed + registry.metrics
+
+  - id: deterministic_flags
+    description: 训练应尽量设置 torch.use_deterministic_algorithms / seed 修复；不可用时不阻止运行但必须记录。
+    enforced_by: preflight.environment_snapshot
+
+  - id: record_environment
+    description: 记录 python / torch / cuda 版本、GPU 名称、依赖 lock（如可用）。
+    enforced_by: preflight.environment_snapshot
+
+  - id: missing_fields_not_best
+    description: 缺少 commit/config/dataset/evaluator/seed/environment 哈希任一字段的结果不得进入 Best Run。
+    enforced_by: decision_engine + registry.get_best
+
+  - id: no_checkpoint_in_git
+    description: 大 checkpoint 不进 git，存入 artifact 归档，registry 记录 URI + sha256。
+    enforced_by: immutable_paths (deny *.pth/*.pt) + registry.artifacts
+
+  - id: multi_seed_confirmation
+    description: 结构改动晋级必须多 seed 复验并报告 mean/std；单 seed 只能作为 candidate 或标记 single_seed。
+    enforced_by: decision_engine (RUN_CONFIRMATION)
+
+  - id: report_both_seeds
+    description: 确认实验必须报告均值和标准差，不得只保留最好一次。
+    enforced_by: reporting skill
+
+  - id: single_seed_marking
+    description: 算力不足时明确标记单次实验，不得暗示统计稳定性。
+    enforced_by: reporting skill + episodic memory
+
+# 每个保留实验必须具备的字段（Spec §21）
+required_reproducibility_fields:
+  - experiment_id
+  - parent_experiment
+  - git_commit
+  - patch
+  - config
+  - seed
+  - environment_lock
+  - dataset_manifest
+  - evaluation_manifest
+  - training_command
+  - evaluation_command
+  - checkpoint_hash
+  - metrics
+  - resource_usage
+  - logs
+  - report
+  - review_result

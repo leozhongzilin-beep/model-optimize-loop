@@ -1,0 +1,90 @@
+{
+  "properties": {
+    "experiment_id": {
+      "title": "Experiment Id",
+      "type": "string"
+    },
+    "decision": {
+      "enum": [
+        "KEEP_AS_BEST",
+        "KEEP_AS_CANDIDATE",
+        "REJECT",
+        "ROLLBACK",
+        "RUN_CONFIRMATION",
+        "RUN_ABLATION",
+        "CONTINUE_SEARCH",
+        "REVISE_HYPOTHESIS",
+        "STOP_TARGET_REACHED",
+        "STOP_BUDGET_EXHAUSTED",
+        "REQUEST_HUMAN_REVIEW"
+      ],
+      "title": "Decision",
+      "type": "string"
+    },
+    "reason": {
+      "title": "Reason",
+      "type": "string"
+    },
+    "evidence": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Evidence",
+      "type": "array"
+    },
+    "hypothesis_outcome": {
+      "anyOf": [
+        {
+          "enum": [
+            "CONFIRMED",
+            "FALSIFIED",
+            "UNDETERMINED"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Hypothesis Outcome"
+    },
+    "next_experiment": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Next Experiment"
+    },
+    "decided_by": {
+      "default": "decision_engine",
+      "title": "Decided By",
+      "type": "string"
+    },
+    "created_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Created At"
+    }
+  },
+  "required": [
+    "experiment_id",
+    "decision",
+    "reason"
+  ],
+  "title": "decision (model-optimize-loop)",
+  "type": "object"
+}

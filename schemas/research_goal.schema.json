@@ -1,0 +1,365 @@
+{
+  "$defs": {
+    "GoalConstraints": {
+      "properties": {
+        "max_iterations": {
+          "default": 20,
+          "minimum": 1,
+          "title": "Max Iterations",
+          "type": "integer"
+        },
+        "max_gpu_hours": {
+          "default": 120,
+          "minimum": 0,
+          "title": "Max Gpu Hours",
+          "type": "number"
+        },
+        "max_single_run_hours": {
+          "default": 12,
+          "minimum": 0,
+          "title": "Max Single Run Hours",
+          "type": "number"
+        }
+      },
+      "title": "GoalConstraints",
+      "type": "object"
+    },
+    "GoalExecution": {
+      "properties": {
+        "backend": {
+          "default": "local",
+          "enum": [
+            "local",
+            "ssh"
+          ],
+          "title": "Backend",
+          "type": "string"
+        },
+        "ssh_host": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ssh Host"
+        },
+        "ssh_user": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ssh User"
+        },
+        "remote_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Remote Path"
+        }
+      },
+      "title": "GoalExecution",
+      "type": "object"
+    },
+    "HardConstraint": {
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "max": {
+          "title": "Max",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "max"
+      ],
+      "title": "HardConstraint",
+      "type": "object"
+    },
+    "MetricDef": {
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "direction": {
+          "default": "minimize",
+          "enum": [
+            "minimize",
+            "maximize"
+          ],
+          "title": "Direction",
+          "type": "string"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target"
+        },
+        "min_improvement": {
+          "default": 0.02,
+          "minimum": 0.0,
+          "title": "Min Improvement",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "MetricDef",
+      "type": "object"
+    },
+    "SecondaryMetricDef": {
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "direction": {
+          "default": "minimize",
+          "enum": [
+            "minimize",
+            "maximize"
+          ],
+          "title": "Direction",
+          "type": "string"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target"
+        },
+        "min_improvement": {
+          "default": 0.02,
+          "minimum": 0.0,
+          "title": "Min Improvement",
+          "type": "number"
+        },
+        "max_standalone_regress": {
+          "default": 0.1,
+          "minimum": 0.0,
+          "title": "Max Standalone Regress",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "SecondaryMetricDef",
+      "type": "object"
+    },
+    "StopPolicy": {
+      "properties": {
+        "no_improvement_rounds": {
+          "default": 3,
+          "minimum": 1,
+          "title": "No Improvement Rounds",
+          "type": "integer"
+        }
+      },
+      "title": "StopPolicy",
+      "type": "object"
+    },
+    "TradeRule": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "trigger": {
+          "$ref": "#/$defs/TradeRuleTrigger"
+        },
+        "allow": {
+          "$ref": "#/$defs/TradeRuleAllow"
+        }
+      },
+      "required": [
+        "id",
+        "trigger",
+        "allow"
+      ],
+      "title": "TradeRule",
+      "type": "object"
+    },
+    "TradeRuleAllow": {
+      "properties": {
+        "regress": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Regress",
+          "type": "object"
+        }
+      },
+      "required": [
+        "regress"
+      ],
+      "title": "TradeRuleAllow",
+      "type": "object"
+    },
+    "TradeRuleTrigger": {
+      "properties": {
+        "metric": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Metric"
+        },
+        "improve_at_least": {
+          "minimum": 0.0,
+          "title": "Improve At Least",
+          "type": "number"
+        }
+      },
+      "required": [
+        "metric",
+        "improve_at_least"
+      ],
+      "title": "TradeRuleTrigger",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "goal_id": {
+      "title": "Goal Id",
+      "type": "string"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "domain": {
+      "default": "ai_ilt",
+      "title": "Domain",
+      "type": "string"
+    },
+    "primary_metric": {
+      "$ref": "#/$defs/MetricDef"
+    },
+    "secondary_metrics": {
+      "items": {
+        "$ref": "#/$defs/SecondaryMetricDef"
+      },
+      "title": "Secondary Metrics",
+      "type": "array"
+    },
+    "trade_rules": {
+      "items": {
+        "$ref": "#/$defs/TradeRule"
+      },
+      "title": "Trade Rules",
+      "type": "array"
+    },
+    "hard_constraints": {
+      "items": {
+        "$ref": "#/$defs/HardConstraint"
+      },
+      "title": "Hard Constraints",
+      "type": "array"
+    },
+    "primary_floor": {
+      "additionalProperties": {
+        "type": "number"
+      },
+      "title": "Primary Floor",
+      "type": "object"
+    },
+    "constraints": {
+      "$ref": "#/$defs/GoalConstraints"
+    },
+    "frozen_scope": {
+      "default": "constitution/immutable_paths.yaml",
+      "title": "Frozen Scope",
+      "type": "string"
+    },
+    "approval_mode": {
+      "default": "risk_based",
+      "enum": [
+        "risk_based",
+        "manual"
+      ],
+      "title": "Approval Mode",
+      "type": "string"
+    },
+    "baseline": {
+      "additionalProperties": true,
+      "title": "Baseline",
+      "type": "object"
+    },
+    "execution": {
+      "$ref": "#/$defs/GoalExecution"
+    },
+    "stop_policy": {
+      "$ref": "#/$defs/StopPolicy"
+    },
+    "status": {
+      "default": "ACTIVE",
+      "enum": [
+        "ACTIVE",
+        "PAUSED",
+        "TERMINATED",
+        "COMPLETED"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "created_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Created At"
+    }
+  },
+  "required": [
+    "goal_id",
+    "title",
+    "primary_metric"
+  ],
+  "title": "research_goal (model-optimize-loop)",
+  "type": "object"
+}

@@ -1,0 +1,14 @@
+# Stop Policy：循环终止条件（Spec §15.4）
+# 满足任一条件即终止。
+version: 1
+
+max_iterations: 20
+max_gpu_hours: 120
+max_single_run_hours: 12
+no_improvement_rounds: 3
+
+stop_on_target_reached: true
+stop_on_risk_escalation: true
+stop_on_no_new_hypothesis: true
+
+# 目标达成：主指标达到 primary_metric.target（minimize → value <= target）

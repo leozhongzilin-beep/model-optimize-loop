@@ -1,0 +1,16 @@
+# Resource Policy：资源预算与采样
+version: 1
+
+gpu:
+  max_gpu_memory_gb: 22
+  gpu_count: 1
+
+timeout:
+  default_single_run_hours: 12
+
+sampling:
+  sample_interval_seconds: 5
+
+budget_defaults:
+  max_iterations: 20
+  max_gpu_hours: 120

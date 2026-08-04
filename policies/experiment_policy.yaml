@@ -1,0 +1,56 @@
+# Experiment Policy：实验类型 → 风险等级 / 假设要求 / 确认要求
+version: 1
+
+experiment_types:
+  BASELINE_REPRODUCTION:
+    risk_level: L0
+    require_hypothesis: false
+    require_confirmation: false
+  HYPERPARAMETER_SEARCH:
+    risk_level: L1
+    require_hypothesis: false
+    require_confirmation: false
+  LOSS_CHANGE:
+    risk_level: L2
+    require_hypothesis: true
+    require_confirmation: true
+  ARCHITECTURE_CHANGE:
+    risk_level: L3
+    require_hypothesis: true
+    require_confirmation: true
+  TRAINING_STRATEGY_CHANGE:
+    risk_level: L2
+    require_hypothesis: true
+    require_confirmation: false
+  BUG_FIX:
+    risk_level: L1
+    require_hypothesis: false
+    require_confirmation: false
+  RESOURCE_OPTIMIZATION:
+    risk_level: L1
+    require_hypothesis: false
+    require_confirmation: false
+  ABLATION:
+    risk_level: L2
+    require_hypothesis: true
+    require_confirmation: false
+  REPRODUCIBILITY_CHECK:
+    risk_level: L0
+    require_hypothesis: false
+    require_confirmation: false
+  CONFIRMATION_RUN:
+    risk_level: L1
+    require_hypothesis: false
+    require_confirmation: false
+
+# 探索 vs 利用（Spec §15.3）
+search_policy:
+  exploration_ratio:
+    early: 0.6
+    middle: 0.3
+    late: 0.1
+  duplicate_protection: true
+  require_novel_hypothesis_after_failures: 3
+
+min_improvement_default: 0.02
+multi_variable_must_be_exploratory: true

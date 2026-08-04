@@ -1,0 +1,49 @@
+# 不可变路径（路径级保护，第 1 层）
+# 模式相对于领域仓库根（domain_repo_root）解析；`**` 递归匹配，`*` 单段匹配。
+version: 1
+
+deny_write:
+  # ---- 框架自身（Constitution/策略/Schema 由人工维护） ----
+  - "constitution/**"
+  - "schemas/**"
+  - "policies/**"
+  - "state/research_goal.json"
+  - "registry/events.jsonl"
+
+  # ---- 领域评测契约与 Benchmark ----
+  - "**/benchmark/**"
+  - "**/dataset/**"
+  - "**/kernel/**"
+  - "**/lithobench/**"
+  - "**/evaluate.py"
+  - "**/dataset.py"
+  - "**/model.py"
+  - "**/pyilt/evaluation.py"
+  - "**/config/lithosimple.txt"
+  - "**/config/curvilt*.txt"
+  - "**/thirdparty/**"
+
+  # ---- 已有实验产物 / checkpoint 保护 ----
+  - "**/saved/**"
+  - "**/output/**"
+  - "**/results/**"
+  - "**/MetalSet_*/**"
+  - "**/checkpoints/**"
+  - "**/*.pth"
+  - "**/*.pt"
+
+  # ---- 数据 ----
+  - "**/data/**"
+  - "**/*.glp"
+  - "**/metal_set_targets*.pt"
+
+allow_read:
+  - "**"
+
+# 可编辑白名单（显式声明，便于审计）
+allow_write:
+  - "**/dev/**"
+  - "**/losses/**"
+  - "**/configs/**"
+  - "**/config/*.yaml"
+  - "**/config/*.json"

@@ -1,0 +1,155 @@
+{
+  "$defs": {
+    "BestRun": {
+      "properties": {
+        "experiment_id": {
+          "title": "Experiment Id",
+          "type": "string"
+        },
+        "metrics": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Metrics",
+          "type": "object"
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Commit"
+        },
+        "single_seed": {
+          "default": false,
+          "title": "Single Seed",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "experiment_id"
+      ],
+      "title": "BestRun",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "goal_id": {
+      "title": "Goal Id",
+      "type": "string"
+    },
+    "status": {
+      "default": "ACTIVE",
+      "enum": [
+        "ACTIVE",
+        "PAUSED",
+        "TERMINATED",
+        "COMPLETED"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "best_run": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BestRun"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "baseline_run": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Baseline Run"
+    },
+    "current_experiment_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Current Experiment Id"
+    },
+    "iterations_used": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Iterations Used",
+      "type": "integer"
+    },
+    "gpu_hours_used": {
+      "default": 0.0,
+      "minimum": 0,
+      "title": "Gpu Hours Used",
+      "type": "number"
+    },
+    "no_improvement_rounds": {
+      "default": 0,
+      "minimum": 0,
+      "title": "No Improvement Rounds",
+      "type": "integer"
+    },
+    "blacklist": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Blacklist",
+      "type": "array"
+    },
+    "pending_approvals": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Pending Approvals",
+      "type": "array"
+    },
+    "last_decision": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Last Decision"
+    },
+    "updated_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Updated At"
+    }
+  },
+  "required": [
+    "goal_id"
+  ],
+  "title": "research_state (model-optimize-loop)",
+  "type": "object"
+}
