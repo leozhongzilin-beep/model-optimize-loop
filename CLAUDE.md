@@ -1,7 +1,7 @@
 # CLAUDE.md — model-optimize-loop 入口索引
 
 > 本文件是唯一入口索引，不承载全部规则。完整规范见 `PRD.md`、`constitution/constitution.md` 与
-> `D:\codesforOpenCode\codes\Loop_Engineering_Specification_v1.0.md`。
+> `Loop_Engineering_Specification_v1.0.md`。
 
 ## 项目目的
 
