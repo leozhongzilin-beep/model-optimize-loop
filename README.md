@@ -91,12 +91,62 @@ model-optimize-loop/
 
 ---
 
+## 部署
+
+### 1. 获取框架
+
+```powershell
+git clone <repo-url> model-optimize-loop
+cd model-optimize-loop
+```
+
+在整个项目树中的推荐落点（与领域仓库同级）：
+
+```
+D:\codesforOpenCode\
+├── model-optimize-loop\    # 本框架（你 clone 下来的位置）
+└── codes\
+    └── lithobench-main\    # 领域仓库（ILT 代码，需另外 clone）
+```
+
+> 框架通过 `domain_adapters/ai_ilt/policy.yaml` 中的 `repo_root` 字段指向领域仓库，
+> 默认值 `../../codes/lithobench-main` 适配上述布局。若领域仓库在其他位置，修改该字段即可。
+
+### 2. 安装依赖
+
+```powershell
+cd model-optimize-loop
+pip install -e .[dev]
+```
+
+依赖项（见 `pyproject.toml`）：`pydantic>=2.0`、`PyYAML>=6.0`，开发依赖 `pytest`、`ruff`。
+Python ≥ 3.10。
+
+### 3. 验证部署
+
+```powershell
+pytest
+```
+
+112 tests 全绿即部署成功。
+
+### 4. 配置领域仓库路径（如未使用默认布局）
+
+编辑 `domain_adapters/ai_ilt/policy.yaml`：
+
+```yaml
+repo_root: "../../codes/lithobench-main"   # 改为你的实际路径
+```
+
+### 5. 配置宪法基线（首次）
+
+宪法基线（immutable manifest + protected symbol hashes）在第一次 `preflight` 运行时自动记录到
+`state/constitution_manifest.json` 和 `state/protected_symbol_baseline.json`。
+无需手动操作——首次 `Preflight.run()` 会自动完成。
+
+---
+
 ## 快速开始
-
-### 前置条件
-
-- Python 3.10+；`pip install -e .[dev]`（pydantic / PyYAML / pytest）
-- 两个 git 仓库：本框架 + 领域 `codes/lithobench-main`（baseline 已提交）
 
 ### 启动一个研究循环
 
