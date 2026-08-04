@@ -64,7 +64,9 @@ Observe → Diagnose → Plan → Execute → Evaluate → Review → Learn
 | M8 runner | `orchestration/runner.py` | local/ssh 双后端、异常分类、资源采样、scp |
 | M9 context_builder | `orchestration/context_builder.py` | 每轮最小上下文包 → `state/context_bundle.md` |
 | M10 domain adapter | `domain_adapters/ai_ilt/` | 命令构造 / 指标解析 / 误差分析 / 领域策略 |
-| M11 skills | `skills/` | kickoff / experiment / reviewer / memory / reporting 五角色 |
+| M11 skills | `skills/` | kickoff / experiment / reviewer / memory / reporting 五角色（已注册 frontmatter + `/loop-start` 命令） |
+| M12 rollback | `orchestration/rollback.py` | **RollbackExecutor**：确定性回滚（worktree `git reset` / in-place `git checkout`）+ registry 记账 + 状态机 `→ROLLBACK→IDLE` |
+| M13 learn | `orchestration/learn.py` | **经验记忆**：`learn()` 写 `memory/experience.jsonl`（append-only）+ `match_experience()` 标签过滤+词重叠检索 |
 
 ---
 
@@ -78,10 +80,11 @@ model-optimize-loop/
 ├── policies/          # global / experiment / resource / stop / approval + domain/ai_ilt.yaml
 ├── schemas/           # *.schema.json（由 orchestration/export_schemas.py 从 Pydantic 导出）
 ├── orchestration/     # schema / policy_engine / approval_gate / preflight / decision_engine /
-│                      # registry / state_manager / context_builder / runner / _common
-├── skills/            # kickoff/ experiment/ reviewer/ memory/ reporting/（各含 SKILL.md）
+│                      # registry / state_manager / context_builder / runner / rollback / learn / _common
+├── .claude/commands/  # /loop-start（kickoff intake 入口）
+├── skills/            # kickoff/ experiment/ reviewer/ memory/ reporting/（各含 SKILL.md + frontmatter）
 ├── domain_adapters/ai_ilt/   # adapter.py, metric_parser.py, error_analyzer.py, policy.yaml
-├── memory/            # semantic/（稳定知识） episodic/（每实验摘要）
+├── memory/            # semantic/（稳定知识） episodic/（每实验摘要） experience.jsonl（learn 经验库）
 ├── state/             # research_goal.json, research_state.json, active_run.json, context_bundle.md
 ├── registry/          # experiments.db, events.jsonl, results.tsv
 ├── templates/         # experiment_report.md, experiment_summary.md
@@ -128,7 +131,7 @@ Python ≥ 3.10。
 pytest
 ```
 
-112 tests 全绿即部署成功。
+151 tests 全绿即部署成功。
 
 ### 4. 配置领域仓库路径（如未使用默认布局）
 
@@ -156,9 +159,9 @@ repo_root: "../../codes/lithobench-main"   # 改为你的实际路径
 /loop-start
 ```
 
-`skills/kickoff/SKILL.md` 会**主动逐问收集**（一次一问、带默认值）：目标、主/次指标、交换率、预算、
-Baseline、冻结范围、审批模式、执行后端、停止条件。校验后写入 `state/research_goal.json`，
-输出"loop 启动包"（goal + 生效 envelope），移交 Experiment Skill。
+已注册为 `.claude/commands/loop-start.md`，可直接触发。`skills/kickoff/SKILL.md` 会**主动逐问收集**
+（一次一问、带默认值）：目标、主/次指标、交换率、预算、Baseline、冻结范围、审批模式、执行后端、停止条件。
+校验后写入 `state/research_goal.json`，输出"loop 启动包"（goal + 生效 envelope），移交 Experiment Skill。
 
 ### 每轮闭环（`skills/experiment/SKILL.md`）
 
@@ -191,11 +194,31 @@ print(Registry('registry').recent_experiments(5))" # 最近实验
 - `primary_floor` 绝对底线，任何 trade_rule 不得豁免
 - 被 trade_rule 接受但主指标退化 → `KEEP_AS_CANDIDATE`（入 Pareto front，不顶 Best）
 - 单 seed 结构改动 → `RUN_CONFIRMATION`（多 seed 复验）；L3+ 晋级 → 独立只读审查
+- **ROLLBACK（回滚）语义**：`REJECT` = 无收益但无害（改动保留）；`ROLLBACK` = 改动有害（撤销代码）。触发：运行失败（`CRASHED/TIMEOUT/OOM/NAN/INVALID`）、主指标越过 `primary_floor`、主指标明确恶化（相对变化 ≤ `-min_improvement`）且无 trade_rule 豁免
 - 决策类型：`KEEP_AS_BEST / KEEP_AS_CANDIDATE / REJECT / ROLLBACK / RUN_CONFIRMATION /
   RUN_ABLATION / CONTINUE_SEARCH / REVISE_HYPOTHESIS / STOP_TARGET_REACHED /
   STOP_BUDGET_EXHAUSTED / REQUEST_HUMAN_REVIEW`
 
 终止条件：目标达成 / 迭代上限 / GPU 预算 / 连续 N 轮无改善 / 风险升高 / 人工停止 / 无新可验证假设。
+单次 `REJECT`/`ROLLBACK` 不中断 loop，但累计进 `no_improvement_rounds`（默认 3）→ 触发终止。
+
+---
+
+## 回滚机制（M12 RollbackExecutor）
+
+- **提交纪律**：代码级 worktree **先 commit 再跑**（Spec §10.2）；配置级 in-place **不 commit**，改动存 `plan.changes`
+- **动作**：worktree → `git reset --hard <parent_commit>`（丢弃实验 commit）；in-place → `git checkout HEAD -- <changed_files>`（撤销未提交工作树改动，不污染 git 历史）
+- **触发源**：decision_engine（run 失败/回归/floor）→ ROLLBACK；preflight FAILED（不可变路径/契约漂移/smoke）→ 回滚；runner INVALID（不可解析/格式变化）→ 回滚；reviewer 协议类违规 → 回滚
+- **reviewer 分层**：协议类违规（改冻结/数据泄漏/改动无法解释）→ 直接回滚；结果不可信类（缺字段/只报最佳 seed）→ `REJECT` + 复验，**不回滚**
+- 已注册 artifact 不删除；registry 记 `ROLLED_BACK` 状态 + 决策；状态机 `→ROLLBACK→IDLE`
+
+## 经验记忆（M13 learn）
+
+- **记录触发矩阵**：`KEEP_AS_BEST`（确认）→ `confirmed=true`；同 seed 受控结构改动（`cur.seed==parent.seed`）± → `seed_controlled=true, outcome=±`；`KEEP_AS_CANDIDATE` → `primary_regressed=true`；非受控单 seed / REJECT / ROLLBACK → **不记录**
+- **存储**：`memory/experience.jsonl`（append-only，git 跟踪）；确认后追加新记录，匹配按 `experiment_id` 去重、确认优先
+- **检索**：`match_experience(metric, change_type, diagnosis_text)` → 标签过滤 + 诊断词重叠排序 → Top-K + match_score；负面经验同权返回但标注
+- **Blacklist**：独立硬禁止层（`StateManager.add_blacklist`），kickoff/运行中用户指令写入，planner 关键词拦截；负面经验库不自动升级
+- **Planner 接口**：`context_builder` 自动把匹配经验 + 黑名单注入 `context_bundle.md`——planner 无论谁当（窗口内 experiment skill 或后期 codex 等外部执行器）都自动获得经验上下文
 
 ---
 
@@ -229,19 +252,22 @@ print(Registry('registry').recent_experiments(5))" # 最近实验
 ## 测试
 
 ```powershell
-pytest          # 112 tests 全绿（M1–M10，黑盒接口测试）
+pytest          # 151 tests 全绿（M1–M13 单元 + pipeline 集成）
 ```
 
 只测外部行为（喂入构造输入、断言结构化输出），不测实现细节。覆盖：schema 校验规则、decision_engine
-全部决策场景（改善/退化/交换率/底线/单seed/证伪/终止）、策略优先级链、审批矩阵、preflight 路径/符号/契约拒绝、
-registry lineage/无改善判定/TSV 导出、runner 命令构造与异常分类、context_builder 最小字段、metric_parser 解析。
+全部决策场景（改善/退化/交换率/底线/单seed/证伪/终止/**回滚**）、策略优先级链、审批矩阵、preflight 路径/符号/契约拒绝、
+registry lineage/无改善判定/TSV 导出、runner 命令构造与异常分类、context_builder 最小字段、metric_parser 解析、
+**rollback 执行器（git 撤销 + 记账）**、**learn 经验触发矩阵/同 seed 判定/匹配检索**、blacklist。
+另有 `test_pipeline.py` **全流程集成测试**（无 GPU，fake 训练）：保持路径（→learn 记录）与回滚路径（→git 撤销）各一条。
 
 ---
 
 ## 当前状态
 
 - ✅ **Phase 0**（骨架 + 守卫层 M1–M9）与 **Phase 1**（执行层 M8/M10 + Skills M11）已实现，`pytest` 全绿
-- ✅ 对真实 `codes/lithobench-main` 跑通端到端集成冒烟（preflight 8 项检查 PASS、命令构造、决策判定）
+- ✅ **M12 rollback + M13 learn** 已实现并纳入测试；`/loop-start` 已注册（`.claude/commands/`）；skills 已补 frontmatter
+- ✅ 对真实 `codes/lithobench-main` 跑通端到端集成冒烟（preflight 8 项检查 PASS、命令构造、决策判定、中断恢复）
 - ⏳ **待运行时验证**（需 GPU / 真实训练，见 `TODO.md`）：真实 5 轮闭环、`/loop-start` kickoff 交互验证、
   Spec §33 验收（权限/恢复/上下文遗忘/决策测试）、首份 `reports/EXP-XXXX.md`
 

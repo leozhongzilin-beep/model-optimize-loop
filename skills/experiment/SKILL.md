@@ -1,3 +1,8 @@
+---
+name: experiment
+description: 单轮实验执行协议——读 context_bundle → 写可证伪假设 → 改码 → preflight → runner → 诊断 → decision_engine 决策 → 写摘要
+---
+
 # Role: Experiment — 每轮实验执行协议 (PRD §4.6)
 
 ## 当前角色

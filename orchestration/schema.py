@@ -430,5 +430,6 @@ class RunResult(BaseModel):
     stdout_path: str | None = None
     stderr_path: str | None = None
     duration_s: float = 0.0
-    metrics: dict[str, float] | None = None
+    # 领域 metric_parser 可返回嵌套结构（per_testcase 列表 / finetuned dict），故放宽为 Any
+    metrics: dict[str, Any] | None = None
     resource_usage: dict[str, Any] = Field(default_factory=dict)

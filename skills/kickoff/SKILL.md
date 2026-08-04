@@ -1,3 +1,8 @@
+---
+name: kickoff
+description: 研究循环启动 intake——逐问收集 goal/主次指标/交换率/预算/Baseline/冻结范围等 13 项信息，校验后生成 state/research_goal.json 与启动包
+---
+
 # Role: Kickoff — 研究循环启动 intake (PRD §4.10)
 
 ## 当前角色

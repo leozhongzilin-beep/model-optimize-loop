@@ -1,3 +1,8 @@
+---
+name: memory
+description: 写四层记忆——每实验 200-500 字 episodic 摘要 + semantic 稳定知识去重更新
+---
+
 # Role: Memory — 写语义/情景记忆 (PRD §4.8, Q10)
 
 ## 当前角色

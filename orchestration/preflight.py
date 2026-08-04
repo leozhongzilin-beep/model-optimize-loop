@@ -18,6 +18,7 @@ from typing import Any, Callable
 
 from orchestration._common import (
     any_path_matches,
+    load_json,
     load_yaml,
     sha256_file,
     sha256_text,
@@ -347,3 +348,49 @@ def _cuda_available() -> bool:
         return bool(torch.cuda.is_available())
     except Exception:
         return False
+
+
+# --------------------------------------------------------------------------- #
+# CLI 入口（CLAUDE.md: `python -m orchestration.preflight --plan <json>`）
+# --------------------------------------------------------------------------- #
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI 入口。
+
+    - ``--check-manifest``      打印 Constitution manifest 并退出（exit 0）
+    - ``--plan <json>``         运行 preflight 并输出报告（approved_to_run → exit 0，否则 exit 1）
+    - 无参数                     打印帮助（exit 2）
+    """
+    import argparse
+    import json
+
+    from orchestration.schema import ExperimentPlan
+
+    parser = argparse.ArgumentParser(description="Training preflight guard (PRD §4.3 M4)")
+    parser.add_argument("--framework-root", default=None, help="framework root（默认本仓库根）")
+    parser.add_argument("--domain-root", default=None, help="domain repo root（默认从 ai_ilt.yaml repo_root 解析）")
+    parser.add_argument("--check-manifest", action="store_true", help="打印 Constitution manifest 并退出")
+    parser.add_argument("--plan", default=None, help="experiment_plan.json 路径")
+    parser.add_argument("--changed-files", default="", help="逗号分隔的已改动文件（覆盖 git 自动检测）")
+    args = parser.parse_args(argv)
+
+    root = Path(args.framework_root) if args.framework_root else Path(__file__).resolve().parents[1]
+    pf = Preflight(root, domain_repo_root=args.domain_root)
+
+    if args.check_manifest:
+        print(json.dumps(compute_manifest(pf.root, pf.domain_root), ensure_ascii=False, indent=2))
+        return 0
+    if args.plan:
+        data = load_json(args.plan)
+        plan = ExperimentPlan.model_validate(data)
+        changed = [f for f in args.changed_files.split(",") if f] if args.changed_files else None
+        report = pf.run(plan, changed_files=changed)
+        print(json.dumps(dict(report), ensure_ascii=False, indent=2))
+        return 0 if report["approved_to_run"] else 1
+    parser.print_help()
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

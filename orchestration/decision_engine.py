@@ -177,30 +177,53 @@ def primary_target_reached(result: dict[str, float], goal: ResearchGoal) -> bool
 # 主入口
 # --------------------------------------------------------------------------- #
 
+# 运行失败状态 → 自动回滚（Spec §10.4：结果不可解析/崩溃/超时/OOM）
+RUN_FAILED_STATUSES = {"CRASHED", "TIMEOUT", "OOM", "NAN", "INVALID", "FAILED"}
+
 
 def evaluate(
     *,
     result: dict[str, float],
     baseline: dict[str, float],
     goal: ResearchGoal,
+    experiment_id: str,
     best: dict[str, float] | None = None,
     hypothesis_rules: list[FalsificationRule] | None = None,
     single_seed: bool = False,
     experiment_type: str | None = None,
     risk_level: str | None = None,
+    run_status: str | None = None,
 ) -> Decision:
     """单轮实验决策（纯函数）。
 
     参数：
       result  当前实验结果指标 {name: value}
       baseline 父实验/基线指标（相对改善的参照）
+      goal    当前 ResearchGoal（metric_policy / trade_rules / primary_floor）
+      experiment_id  当前实验 ID（写入 Decision，保证审计链完整）
       best    当前 Best Run 指标（决定 KEEP_AS_BEST vs KEEP_AS_CANDIDATE；None 表示无 Best）
       hypothesis_rules 结构化证伪规则（决定 hypothesis_outcome）
       single_seed  本次是否单 seed（结构改动单 seed → RUN_CONFIRMATION）
       experiment_type / risk_level  用于确认实验与晋级审查判定
+      run_status  运行状态（CRASHED/TIMEOUT/OOM/NAN/INVALID → 自动 ROLLBACK）
+
+    回滚语义（grill-me 定案）：
+      - 运行失败 → ROLLBACK（无有效指标）
+      - 主指标越过 primary_floor → ROLLBACK（绝对底线，无豁免）
+      - 主指标明确恶化（相对变化 ≤ -min_improvement）且无 trade_rule 豁免 → ROLLBACK
+      - 无收益但无害（持平/微小波动/主指标改善但次指标超限）→ REJECT
     """
-    experiment_id = "unknown"
     evidence: list[str] = []
+
+    # 0) 运行失败 → 自动回滚（结果不可解析/进程崩溃/超时/OOM）
+    if run_status in RUN_FAILED_STATUSES:
+        return Decision(
+            experiment_id=experiment_id,
+            decision="ROLLBACK",
+            reason="run_failed_auto_rollback",
+            evidence=[f"run_status={run_status}", "无有效指标可判定 → 自动回滚 (Spec §10.4)"],
+            created_at=utcnow_iso(),
+        )
 
     # 1) 硬约束
     hv = check_hard_constraints(result, goal)
@@ -213,14 +236,14 @@ def evaluate(
             created_at=utcnow_iso(),
         )
 
-    # 2) primary_floor（绝对底线，无豁免）
+    # 2) primary_floor（绝对底线，无豁免 → 回滚）
     pf = primary_floor_violated(result, goal)
     if pf:
         return Decision(
             experiment_id=experiment_id,
-            decision="REJECT",
-            reason="primary_floor_exceeded_no_exemption",
-            evidence=[f"主指标越过绝对底线: {', '.join(pf)}"],
+            decision="ROLLBACK",
+            reason="primary_floor_exceeded_rollback",
+            evidence=[f"主指标越过绝对底线: {', '.join(pf)}", "primary_floor 无豁免 → 自动回滚"],
             created_at=utcnow_iso(),
         )
 
@@ -295,6 +318,16 @@ def evaluate(
                 reason="hypothesis_falsified",
                 evidence=evidence,
                 hypothesis_outcome="FALSIFIED",
+                created_at=utcnow_iso(),
+            )
+        # 主指标明确恶化（相对变化 ≤ -min_improvement）且无 trade_rule 豁免 → 回滚
+        if prim_chg < -primary.min_improvement:
+            return Decision(
+                experiment_id=experiment_id,
+                decision="ROLLBACK",
+                reason="primary_regressed_rollback",
+                evidence=evidence,
+                hypothesis_outcome=outcome,
                 created_at=utcnow_iso(),
             )
         return Decision(

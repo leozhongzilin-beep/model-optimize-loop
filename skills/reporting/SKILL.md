@@ -1,3 +1,8 @@
+---
+name: reporting
+description: 生成标准 Markdown 实验报告 + 可复现命令（registry 只读，写 reports/EXP-XXXX.md）
+---
+
 # Role: Reporting — 生成 Markdown 实验报告 (Spec Appendix B)
 
 ## 当前角色

@@ -150,6 +150,9 @@ class Registry:
     ) -> None:
         with self._lock:
             for name, value in metrics.items():
+                # metrics 表存标量指标；嵌套结构（per_testcase/finetuned 等）跳过
+                if not isinstance(value, (int, float)) or isinstance(value, bool):
+                    continue
                 self.conn.execute(
                     """INSERT OR REPLACE INTO metrics
                        (experiment_id, metric_name, value, split, aggregation, evaluator_hash)

@@ -76,3 +76,30 @@ def test_write_bundle(tmp_framework):
     path = cb.write_bundle(md)
     assert path.endswith("context_bundle.md")
     assert (tmp_framework / "state" / "context_bundle.md").exists()
+
+
+def test_bundle_injects_experiences_and_blacklist(tmp_framework):
+    cb = ContextBuilder(tmp_framework)
+    state = ResearchState(
+        goal_id="GOAL-ILT-001",
+        blacklist=["corner loss"],
+    )
+    md = cb.build(
+        goal=_goal(),
+        state=state,
+        experiences=[
+            {
+                "change_type": "LOSS_CHANGE",
+                "confirmed": True,
+                "seed_controlled": False,
+                "outcome": "positive",
+                "delta_rel": -0.06,
+                "match_score": 0.5,
+                "diagnosis": "corner EPE 高",
+            }
+        ],
+    )
+    assert "历史经验" in md
+    assert "LOSS_CHANGE" in md
+    assert "corner loss" in md  # 黑名单渲染
+    assert "match=0.50" in md

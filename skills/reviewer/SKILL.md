@@ -1,3 +1,8 @@
+---
+name: reviewer
+description: 实验审查——基于 git diff/文件哈希/测试/评测输出/Registry 判定 VALID/INVALID；晋级与高风险派发独立只读子代理
+---
+
 # Role: Reviewer — 同窗口日常复核 + 独立只读子代理派发 (PRD §4.7, Q8)
 
 ## 当前角色

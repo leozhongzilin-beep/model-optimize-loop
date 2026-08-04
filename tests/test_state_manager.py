@@ -81,3 +81,20 @@ def test_save_and_load_state_roundtrip(tmp_path):
     assert loaded.best_run.experiment_id == "EXP-0042"
     assert loaded.iterations_used == 3
     assert loaded.gpu_hours_used == 4.5
+
+
+def test_blacklist_add_remove_match(tmp_path):
+    sm = StateManager(tmp_path)
+    # 初始空
+    assert sm.load_state().blacklist == []
+    # 添加
+    sm.add_blacklist("corner-aware loss")
+    assert sm.load_state().blacklist == ["corner-aware loss"]
+    # 关键词匹配（planner 拦截用）
+    assert sm.blacklist_matches("尝试 corner-aware loss 的变体") == ["corner-aware loss"]
+    assert sm.blacklist_matches("换优化器") == []
+    # 去重 + 删除
+    sm.add_blacklist("corner-aware loss")
+    assert len(sm.load_state().blacklist) == 1
+    sm.remove_blacklist("corner-aware loss")
+    assert sm.load_state().blacklist == []

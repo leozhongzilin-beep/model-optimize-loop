@@ -56,16 +56,38 @@ class StateManager:
 
     def load_state(self) -> ResearchState:
         if not self.state_file.exists():
-            return ResearchState(goal_id="", status="IDLE")
+            return ResearchState(goal_id="")
         try:
             data = load_json(self.state_file)
             return ResearchState.model_validate(data)
         except Exception:
-            return ResearchState(goal_id="", status="IDLE")
+            return ResearchState(goal_id="")
 
     def save_state(self, state: ResearchState) -> None:
         state.updated_at = utcnow_iso()
         write_json(self.state_file, state.model_dump(mode="json"))
+
+    # ------------------------------------------------------------------ #
+    # blacklist（独立硬禁止层，grill-me F-Q7 定案）
+    # 写入入口：kickoff 初始 / 运行中用户指令；不自动升级（v2 提议→确认）。
+    # ------------------------------------------------------------------ #
+
+    def add_blacklist(self, direction: str) -> None:
+        """将某实验方向加入黑名单（人工主导权，写入 research_state.json）。"""
+        state = self.load_state()
+        if direction not in state.blacklist:
+            state.blacklist = [*state.blacklist, direction]
+            self.save_state(state)
+
+    def remove_blacklist(self, direction: str) -> None:
+        state = self.load_state()
+        state.blacklist = [d for d in state.blacklist if d != direction]
+        self.save_state(state)
+
+    def blacklist_matches(self, text: str) -> list[str]:
+        """文本与黑名单条目的关键词匹配（planner 拦截用）。"""
+        state = self.load_state()
+        return [b for b in state.blacklist if b and b in text]
 
     # ------------------------------------------------------------------ #
     # active_run.json（每步状态转换更新，断点恢复）

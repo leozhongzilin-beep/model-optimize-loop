@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from orchestration._common import load_yaml
+from orchestration._common import load_json, load_yaml
 from orchestration.schema import ResearchGoal, ResearchState
 
 MAX_RECENT_EXPERIMENTS = 5
@@ -55,14 +55,29 @@ class ContextBuilder:
         state: ResearchState,
         recent_experiments: list[dict] | None = None,
         relevant_memory: list[tuple[str, str]] | None = None,
+        experiences: list[dict] | None = None,
         code_structure: str | None = None,
         resource_status: dict | None = None,
         current_skill: str = "experiment",
     ) -> str:
-        """渲染最小上下文 bundle（markdown）。"""
+        """渲染最小上下文 bundle（markdown）。
+
+        experiences: 匹配到的历史经验（learn）；未传则按主指标自动调用 match_experience。
+        """
         recent = (recent_experiments or [])[:MAX_RECENT_EXPERIMENTS]
         memory = (relevant_memory or [])[:MAX_RELEVANT_MEMORY]
         code = code_structure or self._code_structure_summary()
+        if experiences is None:
+            try:
+                from orchestration.learn import match_experience
+
+                experiences = match_experience(
+                    metric=goal.primary_metric.name,
+                    top_k=3,
+                    experience_file=self.root / "memory" / "experience.jsonl",
+                )
+            except Exception:
+                experiences = []
 
         best = state.best_run
         best_line = (
@@ -109,13 +124,33 @@ class ContextBuilder:
 
         lines += [
             "",
-            "## 5. 相关记忆",
+            "## 5. 相关记忆 / 历史经验 / 黑名单",
         ]
         if memory:
             for title, content in memory:
-                lines.append(f"- **{title}**: {content[:200]}")
+                lines.append(f"- **{title}**（语义记忆）: {content[:200]}")
         else:
-            lines.append("- 无")
+            lines.append("- 语义记忆: 无")
+
+        lines.append("**历史经验 (match_experience):**")
+        if experiences:
+            for exp in experiences:
+                tag = "确认" if exp.get("confirmed") else ("受控" if exp.get("seed_controlled") else "单seed")
+                neg = (
+                    "负面"
+                    if exp.get("outcome") == "negative"
+                    else ("Pareto" if exp.get("primary_regressed") else "正面")
+                )
+                lines.append(
+                    f"- `{exp.get('change_type')}` [{tag}/{neg}] "
+                    f"delta={exp.get('delta_rel', 0):+.3f} match={exp.get('match_score', 0):.2f} — "
+                    f"{exp.get('diagnosis', '')[:80]}"
+                )
+        else:
+            lines.append("- 无匹配历史经验")
+
+        bl = state.blacklist
+        lines.append(f"**黑名单 (hard-block):** {bl if bl else '空'}")
 
         lines += [
             "",
@@ -147,3 +182,51 @@ class ContextBuilder:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(markdown, encoding="utf-8")
         return str(path)
+
+
+# --------------------------------------------------------------------------- #
+# CLI 入口（Experiment Skill: `python -m orchestration.context_builder`）
+# --------------------------------------------------------------------------- #
+
+
+def main(argv: list[str] | None = None) -> int:
+    """从 state/research_goal.json + research_state.json 生成 state/context_bundle.md。
+
+    exit 0 成功；exit 2 缺少 goal/state（未运行 /loop-start）。
+    """
+    import argparse
+    import sys
+
+    from orchestration.registry import Registry
+    from orchestration.schema import ResearchGoal, ResearchState
+
+    parser = argparse.ArgumentParser(description="Generate state/context_bundle.md (PRD §4.3 M9)")
+    parser.add_argument("--framework-root", default=None, help="framework root（默认本仓库根）")
+    parser.add_argument("--goal", default=None, help="research_goal.json 路径（默认 state/research_goal.json）")
+    parser.add_argument("--state", default=None, help="research_state.json 路径（默认 state/research_state.json）")
+    args = parser.parse_args(argv)
+
+    root = Path(args.framework_root) if args.framework_root else Path(__file__).resolve().parents[1]
+    goal_path = Path(args.goal) if args.goal else root / "state" / "research_goal.json"
+    state_path = Path(args.state) if args.state else root / "state" / "research_state.json"
+    if not goal_path.exists() or not state_path.exists():
+        print(f"缺少 {goal_path} 或 {state_path} —— 请先运行 /loop-start 生成 goal", file=sys.stderr)
+        return 2
+
+    goal = ResearchGoal.model_validate(load_json(goal_path))
+    state = ResearchState.model_validate(load_json(state_path))
+    cb = ContextBuilder(root)
+    recent: list[dict] = []
+    try:
+        reg = Registry(root / "registry")
+        recent = reg.recent_experiments(5)
+    except Exception:
+        pass  # registry 未初始化时仅跳过最近实验
+    md = cb.build(goal=goal, state=state, recent_experiments=recent)
+    path = cb.write_bundle(md)
+    print(f"context_bundle written: {path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

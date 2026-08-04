@@ -44,7 +44,41 @@ BASELINE = {"EPE": 5.6, "L2": 10000.0, "PVB": 200.0}
 
 def call(result, baseline=BASELINE, g=None, **kw):
     g = g or goal()
-    return evaluate(result=result, baseline=baseline, goal=g, **kw)
+    return evaluate(result=result, baseline=baseline, goal=g, experiment_id="EXP-0042", **kw)
+
+
+class TestRunFailureRollback:
+    def test_crashed_run_rollbacks(self):
+        # 运行崩溃无有效指标 → ROLLBACK (Spec §10.4)
+        d = call({}, run_status="CRASHED")
+        assert d.decision == "ROLLBACK"
+        assert "run_failed" in d.reason
+
+    def test_oom_run_rollbacks(self):
+        d = call({}, run_status="OOM")
+        assert d.decision == "ROLLBACK"
+
+    def test_invalid_run_rollbacks(self):
+        d = call({}, run_status="INVALID")
+        assert d.decision == "ROLLBACK"
+
+    def test_completed_run_not_rollback(self):
+        d = call({"EPE": 5.3, "L2": 9900.0, "PVB": 200.0}, run_status="COMPLETED")
+        assert d.decision == "KEEP_AS_BEST"
+
+
+class TestExperimentId:
+    def test_experiment_id_flows_through_decision(self):
+        # A1: Decision.experiment_id 必须来自调用方，而非硬编码 "unknown"
+        d = call({"EPE": 5.3, "L2": 9900.0, "PVB": 200.0})
+        assert d.experiment_id == "EXP-0042"
+
+    def test_experiment_id_required(self):
+        import pytest
+
+        g = goal()
+        with pytest.raises(TypeError):
+            evaluate(result={"EPE": 5.3, "L2": 9900.0, "PVB": 200.0}, baseline=BASELINE, goal=g)
 
 
 class TestAcceptance:
@@ -56,8 +90,15 @@ class TestAcceptance:
         d = call({"EPE": 5.6, "L2": 9900.0, "PVB": 200.0, "runtime_ms": 1000.0})
         assert d.decision == "REJECT"
 
-    def test_primary_regression_rejects(self):
+    def test_primary_regression_rollbacks(self):
+        # EPE 5.6->6.0 = -7.1% (≤ -min 2%) 且无 trade_rule → ROLLBACK（撤销改动）
         d = call({"EPE": 6.0, "L2": 9900.0, "PVB": 200.0, "runtime_ms": 1000.0})
+        assert d.decision == "ROLLBACK"
+        assert "regressed" in d.reason
+
+    def test_small_regression_within_threshold_rejects(self):
+        # EPE 5.6->5.65 = -0.9%（在 -min 2% 内）→ REJECT（无收益但无害，保留改动）
+        d = call({"EPE": 5.65, "L2": 10000.0, "PVB": 200.0, "runtime_ms": 1000.0})
         assert d.decision == "REJECT"
 
     def test_secondary_standalone_regression_rejects_when_primary_not_enough(self):
@@ -84,10 +125,10 @@ class TestTradeRules:
         d = call({"EPE": 5.26, "L2": 11200.0, "PVB": 200.0, "runtime_ms": 1000.0})
         assert d.decision == "REJECT"
 
-    def test_primary_floor_no_exemption(self):
-        # 主指标退化 60% 越过 floor 8.0，即使 L2 大幅改善触发 rule2 也不豁免
+    def test_primary_floor_no_exemption_rollbacks(self):
+        # 主指标退化 60% 越过 floor 8.0，即使 L2 大幅改善触发 rule2 也不豁免 → ROLLBACK
         d = call({"EPE": 9.0, "L2": 8000.0, "PVB": 200.0, "runtime_ms": 1000.0})
-        assert d.decision == "REJECT"
+        assert d.decision == "ROLLBACK"
         assert "primary_floor" in d.reason
 
 
