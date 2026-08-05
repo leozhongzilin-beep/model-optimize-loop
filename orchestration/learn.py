@@ -182,4 +182,51 @@ __all__ = [
     "match_experience",
     "load_experiences",
     "default_experience_file",
+    "main",
 ]
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI: 确定性经验检索入口（Round 0 初始诊断→经验匹配）。
+
+    用法：
+      python -m orchestration.learn --diagnose "<症状串>" [--top-k 5] [--metric EPE] [--change-type X] [--json]
+
+    --diagnose 留空时退化为按最新 top-k 返回（与 context_builder 自动注入一致）；
+    --json 输出机器可读 JSON（kickoff Round 0 强制调用入口）。
+    """
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="match_experience CLI — Round 0 初始诊断→经验匹配（kickoff 强制调用）"
+    )
+    parser.add_argument("--diagnose", default="", help="诊断症状文本（驱动词重叠打分；留空则按最新 top-k）")
+    parser.add_argument("--top-k", type=int, default=5)
+    parser.add_argument("--metric", default="EPE")
+    parser.add_argument("--change-type", default=None, help="可选 change_type 过滤")
+    parser.add_argument("--json", action="store_true", help="JSON 输出（供脚本消费）")
+    args = parser.parse_args(argv)
+
+    hits = match_experience(
+        metric=args.metric,
+        change_type=args.change_type,
+        diagnosis_text=args.diagnose,
+        top_k=args.top_k,
+    )
+    if args.json:
+        print(json.dumps(hits, ensure_ascii=False, indent=2))
+        return 0
+    if not hits:
+        print("No matched experiences.")
+        return 0
+    for i, h in enumerate(hits, 1):
+        tag = "确认" if h.get("confirmed") else ("受控" if h.get("seed_controlled") else "单seed")
+        neg = "负面" if h.get("outcome") == "negative" else ("Pareto" if h.get("primary_regressed") else "正面")
+        print(f"[{i}] {h.get('change_type', '?')} [{tag}/{neg}] match={h.get('match_score', 0):.2f}")
+        print(f"    diagnosis: {h.get('diagnosis', '')}")
+        print(f"    change:    {h.get('change', '')}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

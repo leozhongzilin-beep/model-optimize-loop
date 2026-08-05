@@ -55,7 +55,7 @@ Observe → Diagnose → Plan → Execute → Evaluate → Review → Learn
 | 模块 | 文件 | 职责 |
 |---|---|---|
 | M1 schema | `orchestration/schema.py` | Pydantic 底座：ResearchGoal/Candidate+假设块/Decision 等 + 强制校验 |
-| M2 policy_engine | `orchestration/policy_engine.py` | 8 层策略合并（Constitution>Human>比赛>Global>Domain>Goal>Experiment>Agent）→ PermissionEnvelope |
+| M2 policy_engine | `orchestration/policy_engine.py` | 3 层策略合并（Constitution>Domain>Experiment，human_override 并入宪法层）→ PermissionEnvelope |
 | M3 approval_gate | `orchestration/approval_gate.py` | L0–L5 风险→审批矩阵；L5 硬拒 |
 | M4 preflight | `orchestration/preflight.py` | 训练前确定性守卫（路径/符号/契约/manifest/smoke） |
 | M5 decision_engine | `orchestration/decision_engine.py` | **纯函数决策核心**（本框架最核心） |
@@ -66,7 +66,7 @@ Observe → Diagnose → Plan → Execute → Evaluate → Review → Learn
 | M10 domain adapter | `domain_adapters/ai_ilt/` | 命令构造 / 指标解析 / 误差分析 / 领域策略 |
 | M11 skills | `skills/` | kickoff / experiment / reviewer / memory / reporting 五角色（已注册 frontmatter + `/loop-start` 命令） |
 | M12 rollback | `orchestration/rollback.py` | **RollbackExecutor**：确定性回滚（worktree `git reset` / in-place `git checkout`）+ registry 记账 + 状态机 `→ROLLBACK→IDLE` |
-| M13 learn | `orchestration/learn.py` | **经验记忆**：`learn()` 写 `memory/experience.jsonl`（append-only）+ `match_experience()` 标签过滤+词重叠检索 |
+| M13 learn | `orchestration/learn.py` | **经验记忆**：`learn()` 写 `memory/experience.jsonl`（append-only）+ `match_experience()` 标签过滤+词重叠检索 + `python -m orchestration.learn --diagnose ...` CLI（Round 0 经验匹配） |
 
 ---
 
@@ -84,7 +84,7 @@ model-optimize-loop/
 ├── .claude/commands/  # /loop-start（kickoff intake 入口）
 ├── skills/            # kickoff/ experiment/ reviewer/ memory/ reporting/（各含 SKILL.md + frontmatter）
 ├── domain_adapters/ai_ilt/   # adapter.py, metric_parser.py, error_analyzer.py, policy.yaml
-├── memory/            # semantic/（稳定知识） episodic/（每实验摘要） experience.jsonl（learn 经验库）
+├── memory/            # semantic/（稳定知识） episodic/（每实验摘要） experience.jsonl（learn 经验库，含种子经验）
 ├── state/             # research_goal.json, research_state.json, active_run.json, context_bundle.md
 ├── registry/          # experiments.db, events.jsonl, results.tsv
 ├── templates/         # experiment_report.md, experiment_summary.md
@@ -131,7 +131,7 @@ Python ≥ 3.10。
 pytest
 ```
 
-151 tests 全绿即部署成功。
+181 tests 全绿即部署成功。
 
 ### 4. 配置领域仓库路径（如未使用默认布局）
 
@@ -181,6 +181,7 @@ python -c "from orchestration.registry import Registry; \
 print(Registry('registry').export_tsv())"         # 导出 results.tsv
 python -c "from orchestration.registry import Registry; \
 print(Registry('registry').recent_experiments(5))" # 最近实验
+python -m orchestration.learn --diagnose "复杂testcase边缘 EPE 差" --top-k 5  # Round 0 经验匹配
 ```
 
 ---
@@ -217,6 +218,8 @@ print(Registry('registry').recent_experiments(5))" # 最近实验
 - **记录触发矩阵**：`KEEP_AS_BEST`（确认）→ `confirmed=true`；同 seed 受控结构改动（`cur.seed==parent.seed`）± → `seed_controlled=true, outcome=±`；`KEEP_AS_CANDIDATE` → `primary_regressed=true`；非受控单 seed / REJECT / ROLLBACK → **不记录**
 - **存储**：`memory/experience.jsonl`（append-only，git 跟踪）；确认后追加新记录，匹配按 `experiment_id` 去重、确认优先
 - **检索**：`match_experience(metric, change_type, diagnosis_text)` → 标签过滤 + 诊断词重叠排序 → Top-K + match_score；负面经验同权返回但标注
+- **检索 CLI（Round 0）**：`python -m orchestration.learn --diagnose "<症状串>" --top-k 5 [--json]`——kickoff 第一轮前初始诊断→匹配经验并并入首个 plan（见 `skills/kickoff/SKILL.md`）
+- **种子经验**：`memory/experience.jsonl` 内置 5 条领域经验（每 epoch 评测 / 早停+best 权重 / (1−MS-SSIM)+L1 监督 / 边缘 ROI 加权 L2 / 两阶段保真权重递减），`metric="EPE"`，自动注入 top-3
 - **Blacklist**：独立硬禁止层（`StateManager.add_blacklist`），kickoff/运行中用户指令写入，planner 关键词拦截；负面经验库不自动升级
 - **Planner 接口**：`context_builder` 自动把匹配经验 + 黑名单注入 `context_bundle.md`——planner 无论谁当（窗口内 experiment skill 或后期 codex 等外部执行器）都自动获得经验上下文
 
@@ -252,7 +255,7 @@ print(Registry('registry').recent_experiments(5))" # 最近实验
 ## 测试
 
 ```powershell
-pytest          # 151 tests 全绿（M1–M13 单元 + pipeline 集成）
+pytest          # 181 tests 全绿（M1–M13 单元 + pipeline 集成）
 ```
 
 只测外部行为（喂入构造输入、断言结构化输出），不测实现细节。覆盖：schema 校验规则、decision_engine

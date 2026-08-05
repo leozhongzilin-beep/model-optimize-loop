@@ -1,6 +1,8 @@
 """learn 经验记录与检索测试 (grill-me Feature 2)。"""
 
-from orchestration.learn import learn, load_experiences, match_experience
+import json
+
+from orchestration.learn import learn, load_experiences, main, match_experience
 from orchestration.registry import Registry
 from orchestration.schema import Candidate, Decision, ExperimentRecord, ResearchGoal
 
@@ -199,3 +201,40 @@ class TestMatchExperience:
         # 与 "corner EPE 高" 重叠更多的 EXP-0001 排第一
         assert hits[0]["experiment_id"] == "EXP-0001"
         assert hits[0]["match_score"] >= hits[1]["match_score"]
+
+
+class TestCli:
+    """Round 0 CLI（python -m orchestration.learn --diagnose ...）——确定性经验检索入口。"""
+
+    def _seed(self, tmp_path):
+        f = tmp_path / "exp.jsonl"
+        learn(
+            candidate=cand(), result={"EPE": 5.2}, baseline={"EPE": 5.6},
+            decision=decision("KEEP_AS_BEST"), goal=goal(),
+            registry=Registry(tmp_path / "reg"), experience_file=f,
+        )
+        return f
+
+    def test_cli_json_returns_matches_by_diagnosis(self, tmp_path, capsys, monkeypatch):
+        f = self._seed(tmp_path)
+        monkeypatch.setattr("orchestration.learn.default_experience_file",
+                            lambda root=None: f)
+        rc = main(["--diagnose", "corner EPE 高 边界惩罚不足", "--json"])
+        out = capsys.readouterr().out
+        assert rc == 0
+        hits = json.loads(out)
+        assert len(hits) == 1
+        assert hits[0]["change_type"] == "LOSS_CHANGE"
+        assert "corner EPE 高" in hits[0]["diagnosis"]
+        assert "match_score" in hits[0]
+
+    def test_cli_no_match_prints_none(self, tmp_path, capsys, monkeypatch):
+        # metric 过滤后为空才触发 "No matched"（score=0 的记录仍会按 recency 返回）
+        empty = tmp_path / "empty.jsonl"
+        empty.write_text("", encoding="utf-8")
+        monkeypatch.setattr("orchestration.learn.default_experience_file",
+                            lambda root=None: empty)
+        rc = main(["--diagnose", "zzz", "--top-k", "1"])
+        out = capsys.readouterr().out
+        assert rc == 0
+        assert "No matched experiences." in out
