@@ -65,3 +65,25 @@ class TestTwoRoundKeepBestCycle:
         assert len(driver.reg.decision_history("EXP-R2")) == 1
         events = (tmp_framework / "registry" / "events.jsonl").read_text(encoding="utf-8")
         assert events.count('"role": "runner"') == 2
+
+
+class TestRejectPath:
+    def test_round2_no_improvement_reject_then_cycle(self, tmp_framework, tmp_domain, assert_framework_untouched):
+        write_fake_train(tmp_domain)
+        driver = RoundDriver(tmp_framework, tmp_domain)
+        r1 = driver.run_one_round(plan=_plan("EXP-R1", None, {"lr": 0.001}),
+                                  scripted_metrics={"EPE": 9.8, "L2": 42364.0, "PVB": 44715.0},
+                                  baseline=BASELINE, best=None)
+        assert r1.decision.decision == "KEEP_AS_BEST"
+        # 第 2 轮：EPE 9.8 -> 9.9（rel -1.0%，> -2% 不明确恶化）→ REJECT
+        r2 = driver.run_one_round(plan=_plan("EXP-R2", "EXP-R1", {"lr": 0.003}),
+                                  scripted_metrics={"EPE": 9.9, "L2": 42364.0, "PVB": 44715.0},
+                                  baseline=r1.metrics, best=r1.metrics)
+        assert r2.decision.decision == "REJECT"
+        assert r2.decision.reason == "no_improvement_or_trade"
+        assert r2.state.no_improvement_rounds == 1
+        assert r2.state.best_run.experiment_id == "EXP-R1"   # best 保持 round1
+        assert driver.sm.restore()["state"] == "NEXT_LOOP"
+        # 第 3 轮仍启动
+        driver.sm.transition("NEXT_LOOP", "LOAD_CONTEXT", {"experiment_id": None})
+        assert driver.sm.restore()["state"] == "LOAD_CONTEXT"
