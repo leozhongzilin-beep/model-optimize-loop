@@ -87,3 +87,47 @@ class TestRejectPath:
         # 第 3 轮仍启动
         driver.sm.transition("NEXT_LOOP", "LOAD_CONTEXT", {"experiment_id": None})
         assert driver.sm.restore()["state"] == "LOAD_CONTEXT"
+
+
+import subprocess
+
+
+def _git(cwd, *args):
+    subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True)
+
+
+class TestRollbackPath:
+    def test_round2_regression_rollback_then_idle_restart(self, tmp_framework, tmp_domain, assert_framework_untouched):
+        _git(tmp_domain, "init", "-q")
+        _git(tmp_domain, "config", "user.email", "t@t")
+        _git(tmp_domain, "config", "user.name", "t")
+        _git(tmp_domain, "add", ".")
+        _git(tmp_domain, "commit", "-q", "-m", "baseline")
+        target = tmp_domain / "dev" / "KAUNetILT.py"
+        target.write_text("class KAUNetILT:\n    pass\n# changed\n", encoding="utf-8")  # 未提交改动
+        write_fake_train(tmp_domain)
+        driver = RoundDriver(tmp_framework, tmp_domain)
+        r1 = driver.run_one_round(plan=_plan("EXP-R1", None, {"lr": 0.001}),
+                                  scripted_metrics={"EPE": 9.8, "L2": 42364.0, "PVB": 44715.0},
+                                  baseline=BASELINE, best=None)
+        assert r1.decision.decision == "KEEP_AS_BEST"
+        # 第 2 轮：EPE 9.8 -> 11.0（rel -12% <= -2%）→ ROLLBACK
+        r2 = driver.run_one_round(plan=_plan("EXP-R2", "EXP-R1", {"lr": 0.9}),
+                                  scripted_metrics={"EPE": 11.0, "L2": 42364.0, "PVB": 44715.0},
+                                  baseline=r1.metrics, best=r1.metrics)
+        assert r2.decision.decision == "ROLLBACK"
+        assert "regressed" in r2.decision.reason
+        # 改动已撤销（git checkout HEAD）
+        reverted = target.read_text(encoding="utf-8")
+        assert "class KAUNetILT:" in reverted and "# changed" not in reverted
+        # 状态回 IDLE + best 保持 round1
+        assert driver.sm.restore()["state"] == "IDLE"
+        assert r2.state.best_run.experiment_id == "EXP-R1"
+        # learn 不记录 ROLLBACK
+        exp_lines = (tmp_framework / "memory" / "experience.jsonl").read_text(encoding="utf-8").splitlines()
+        assert all("EXP-R2" not in line for line in exp_lines)
+        # IDLE 可重启新一轮
+        r3 = driver.run_one_round(plan=_plan("EXP-R3", None, {"lr": 0.001}),
+                                  scripted_metrics={"EPE": 9.3, "L2": 42364.0, "PVB": 44715.0},
+                                  baseline=BASELINE, best=r1.metrics)
+        assert r3.decision.decision == "KEEP_AS_BEST"
