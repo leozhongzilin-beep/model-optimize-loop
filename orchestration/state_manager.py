@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from orchestration._common import load_json, write_json
-from orchestration.schema import ResearchState, utcnow_iso
+from orchestration.schema import BestRun, Decision, ResearchGoal, ResearchState, utcnow_iso
 
 ALL_STATES = [
     "IDLE", "LOAD_CONTEXT", "VALIDATE_GOAL", "SELECT_BASELINE", "FORM_HYPOTHESIS",
@@ -83,6 +83,44 @@ class StateManager:
         state = self.load_state()
         state.blacklist = [d for d in state.blacklist if d != direction]
         self.save_state(state)
+
+    def apply_decision(
+        self,
+        decision: Decision,
+        result: dict[str, float],
+        goal: ResearchGoal,
+        duration_s: float = 0.0,
+        single_seed: bool = False,
+    ) -> ResearchState:
+        """决策后推进 research_state.json（协议第 18 步 UPDATE_STATE）。
+
+        - iterations_used: 每轮 +1（成败都算，消耗轮次/预算）
+        - gpu_hours_used: 累加 duration_s / 3600
+        - best_run: 仅 KEEP_AS_BEST 更新（metrics 只存标量）
+        - no_improvement_rounds: KEEP_AS_BEST 归零，否则 +1（与 registry 连续非 KEEP 语义一致）
+        - current_experiment_id / last_decision: 每轮更新
+        """
+        state = self.load_state()
+        if state.goal_id and state.goal_id != goal.goal_id:
+            raise ValueError(f"goal 不匹配: state={state.goal_id} != goal={goal.goal_id}")
+        state.iterations_used += 1
+        state.gpu_hours_used += duration_s / 3600.0
+        if decision.decision == "KEEP_AS_BEST":
+            state.best_run = BestRun(
+                experiment_id=decision.experiment_id,
+                metrics={
+                    k: v for k, v in result.items()
+                    if isinstance(v, (int, float)) and not isinstance(v, bool)
+                },
+                single_seed=single_seed,
+            )
+        state.no_improvement_rounds = (
+            0 if decision.decision == "KEEP_AS_BEST" else state.no_improvement_rounds + 1
+        )
+        state.current_experiment_id = decision.experiment_id
+        state.last_decision = decision.model_dump(mode="json")
+        self.save_state(state)
+        return state
 
     def blacklist_matches(self, text: str) -> list[str]:
         """文本与黑名单条目的关键词匹配（planner 拦截用）。"""

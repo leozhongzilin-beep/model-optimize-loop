@@ -98,3 +98,86 @@ def test_blacklist_add_remove_match(tmp_path):
     assert len(sm.load_state().blacklist) == 1
     sm.remove_blacklist("corner-aware loss")
     assert sm.load_state().blacklist == []
+
+
+def _goal():
+    from orchestration.schema import ResearchGoal
+    return ResearchGoal(
+        goal_id="GOAL-ILT-001",
+        title="ILT mask optimization",
+        primary_metric={"name": "EPE", "direction": "minimize", "target": None, "min_improvement": 0.02},
+    )
+
+
+def _decision(exp_id, decision):
+    from orchestration.schema import Decision
+    return Decision(experiment_id=exp_id, decision=decision, reason="r", evidence=["e"])
+
+
+def test_apply_decision_keep_as_best_updates_state(tmp_path):
+    from orchestration.schema import ResearchState
+    sm = StateManager(tmp_path)
+    sm.save_state(ResearchState(goal_id="GOAL-ILT-001"))
+    d = _decision("EXP-0001", "KEEP_AS_BEST")
+    state = sm.apply_decision(d, {"EPE": 9.8, "L2": 10000.0, "PVB": 200.0}, _goal(),
+                              duration_s=0.5, single_seed=True)
+    assert state.iterations_used == 1
+    assert state.no_improvement_rounds == 0
+    assert state.best_run.experiment_id == "EXP-0001"
+    assert state.best_run.metrics["EPE"] == 9.8
+    assert state.best_run.single_seed is True
+    assert state.gpu_hours_used == pytest.approx(0.5 / 3600)
+    assert state.current_experiment_id == "EXP-0001"
+    assert state.last_decision["decision"] == "KEEP_AS_BEST"
+
+
+def test_apply_decision_reject_increments_no_improvement(tmp_path):
+    from orchestration.schema import ResearchState
+    sm = StateManager(tmp_path)
+    sm.save_state(ResearchState(goal_id="GOAL-ILT-001"))
+    d = _decision("EXP-0002", "REJECT")
+    state = sm.apply_decision(d, {"EPE": 9.9, "L2": 10000.0, "PVB": 200.0}, _goal())
+    assert state.iterations_used == 1
+    assert state.no_improvement_rounds == 1
+    assert state.best_run is None
+    state = sm.apply_decision(d, {"EPE": 10.0, "L2": 10000.0, "PVB": 200.0}, _goal())
+    assert state.no_improvement_rounds == 2
+
+
+def test_apply_decision_rollback_increments_and_no_best(tmp_path):
+    from orchestration.schema import ResearchState
+    sm = StateManager(tmp_path)
+    sm.save_state(ResearchState(goal_id="GOAL-ILT-001"))
+    d = _decision("EXP-0003", "ROLLBACK")
+    state = sm.apply_decision(d, {"EPE": 11.0, "L2": 10000.0, "PVB": 200.0}, _goal())
+    assert state.iterations_used == 1
+    assert state.no_improvement_rounds == 1
+    assert state.best_run is None
+
+
+def test_apply_decision_keep_resets_no_improvement(tmp_path):
+    from orchestration.schema import ResearchState
+    sm = StateManager(tmp_path)
+    sm.save_state(ResearchState(goal_id="GOAL-ILT-001"))
+    sm.apply_decision(_decision("EXP-0004", "REJECT"), {"EPE": 10.0, "L2": 1.0, "PVB": 1.0}, _goal())
+    state = sm.apply_decision(_decision("EXP-0005", "KEEP_AS_BEST"), {"EPE": 9.0, "L2": 1.0, "PVB": 1.0}, _goal())
+    assert state.no_improvement_rounds == 0
+    assert state.best_run.experiment_id == "EXP-0005"
+
+
+def test_apply_decision_filters_non_scalar_metrics(tmp_path):
+    from orchestration.schema import ResearchState
+    sm = StateManager(tmp_path)
+    sm.save_state(ResearchState(goal_id="GOAL-ILT-001"))
+    d = _decision("EXP-0006", "KEEP_AS_BEST")
+    state = sm.apply_decision(d, {"EPE": 9.8, "per_testcase": [{"EPE": 9.8}], "finetuned": None}, _goal())
+    assert "per_testcase" not in state.best_run.metrics
+    assert state.best_run.metrics["EPE"] == 9.8
+
+
+def test_apply_decision_goal_mismatch_rejected(tmp_path):
+    from orchestration.schema import ResearchState
+    sm = StateManager(tmp_path)
+    sm.save_state(ResearchState(goal_id="GOAL-OTHER"))
+    with pytest.raises(ValueError):
+        sm.apply_decision(_decision("EXP-0007", "KEEP_AS_BEST"), {"EPE": 9.8}, _goal())
