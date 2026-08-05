@@ -1,5 +1,7 @@
 """Loop 模拟验证：两轮循环 + 路径矩阵。训练全部由假脚本模拟，逐环节断言。"""
 
+import pytest
+
 from orchestration.registry import Registry
 from orchestration.runner import Runner
 from orchestration.schema import ExperimentPlan, RunSpec
@@ -131,3 +133,30 @@ class TestRollbackPath:
                                   scripted_metrics={"EPE": 9.3, "L2": 42364.0, "PVB": 44715.0},
                                   baseline=BASELINE, best=r1.metrics)
         assert r3.decision.decision == "KEEP_AS_BEST"
+
+
+from tests.loop_harness import make_goal
+
+
+class TestStopPath:
+    def test_stop_when_iteration_budget_exhausted(self, tmp_framework, tmp_domain, assert_framework_untouched):
+        write_fake_train(tmp_domain)
+        goal = make_goal(max_iterations=2)
+        driver = RoundDriver(tmp_framework, tmp_domain, goal=goal)
+        r1 = driver.run_one_round(plan=_plan("EXP-R1", None, {"lr": 0.001}),
+                                  scripted_metrics={"EPE": 9.8, "L2": 42364.0, "PVB": 44715.0},
+                                  baseline=BASELINE, best=None)
+        assert r1.decision.decision == "KEEP_AS_BEST"
+        assert r1.stop is None
+        # 第 2 轮：预算耗尽（max_iterations=2）→ STOP
+        r2 = driver.run_one_round(plan=_plan("EXP-R2", "EXP-R1", {"lr": 0.002}),
+                                  scripted_metrics={"EPE": 9.5, "L2": 42364.0, "PVB": 44715.0},
+                                  baseline=r1.metrics, best=r1.metrics)
+        assert r2.stop == "STOP_BUDGET_EXHAUSTED"
+        assert r2.state.iterations_used == 2
+        # 循环停止：不在 NEXT_LOOP，无法进入第 3 轮
+        assert driver.sm.restore()["state"] != "NEXT_LOOP"
+        with pytest.raises(AssertionError):
+            driver.run_one_round(plan=_plan("EXP-R3", "EXP-R2", {"lr": 0.003}),
+                                 scripted_metrics={"EPE": 9.3, "L2": 42364.0, "PVB": 44715.0},
+                                 baseline=r2.metrics, best=r2.metrics)
