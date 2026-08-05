@@ -9,6 +9,7 @@ POST_RUN_REVIEW→DECIDE→WRITE_MEMORY→UPDATE_STATE→IDLE/NEXT_LOOP。
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from orchestration._common import load_json, write_json
 from orchestration.schema import BestRun, Decision, ResearchGoal, ResearchState, utcnow_iso
@@ -87,7 +88,7 @@ class StateManager:
     def apply_decision(
         self,
         decision: Decision,
-        result: dict[str, float],
+        result: dict[str, Any],
         goal: ResearchGoal,
         duration_s: float = 0.0,
         single_seed: bool = False,

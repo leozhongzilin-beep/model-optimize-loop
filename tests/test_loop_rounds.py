@@ -1,12 +1,14 @@
 """Loop 模拟验证：两轮循环 + 路径矩阵。训练全部由假脚本模拟，逐环节断言。"""
 
+import subprocess
+
 import pytest
 
 from orchestration.registry import Registry
 from orchestration.runner import Runner
 from orchestration.schema import ExperimentPlan, RunSpec
 from domain_adapters.ai_ilt.metric_parser import parse_stdout
-from tests.loop_harness import BASELINE, RoundDriver, assert_framework_untouched, write_fake_train
+from tests.loop_harness import BASELINE, RoundDriver, assert_framework_untouched, make_goal, write_fake_train
 
 
 def test_fake_train_parses_metrics(tmp_framework, tmp_domain):
@@ -91,9 +93,6 @@ class TestRejectPath:
         assert driver.sm.restore()["state"] == "LOAD_CONTEXT"
 
 
-import subprocess
-
-
 def _git(cwd, *args):
     subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True)
 
@@ -135,9 +134,6 @@ class TestRollbackPath:
         assert r3.decision.decision == "KEEP_AS_BEST"
 
 
-from tests.loop_harness import make_goal
-
-
 class TestStopPath:
     def test_stop_when_iteration_budget_exhausted(self, tmp_framework, tmp_domain, assert_framework_untouched):
         write_fake_train(tmp_domain)
@@ -156,7 +152,7 @@ class TestStopPath:
         assert r2.state.iterations_used == 2
         # 循环停止：不在 NEXT_LOOP，无法进入第 3 轮
         assert driver.sm.restore()["state"] != "NEXT_LOOP"
-        with pytest.raises(AssertionError):
+        with pytest.raises(AssertionError, match="无法从"):
             driver.run_one_round(plan=_plan("EXP-R3", "EXP-R2", {"lr": 0.003}),
                                  scripted_metrics={"EPE": 9.3, "L2": 42364.0, "PVB": 44715.0},
                                  baseline=r2.metrics, best=r2.metrics)

@@ -172,6 +172,7 @@ def test_apply_decision_filters_non_scalar_metrics(tmp_path):
     d = _decision("EXP-0006", "KEEP_AS_BEST")
     state = sm.apply_decision(d, {"EPE": 9.8, "per_testcase": [{"EPE": 9.8}], "finetuned": None}, _goal())
     assert "per_testcase" not in state.best_run.metrics
+    assert "finetuned" not in state.best_run.metrics
     assert state.best_run.metrics["EPE"] == 9.8
 
 
