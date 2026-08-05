@@ -1,7 +1,14 @@
-"""M2: policy_engine — 分层策略合并 → PermissionEnvelope (PRD §4.3 M2 / §4.5, Spec §16)。
+"""M2: policy_engine — 三层策略合并 → PermissionEnvelope (PRD §4.3 M2 / §4.5, Spec §16)。
 
-优先级链 (Spec §16.2): Constitution > Human Override > Competition > Global > Domain > Goal > Experiment > Agent。
-- load(goal) -> PermissionEnvelope：加载全部层并合并。
+优先级链（Spec §16.2 收敛为三层，见 PRD Q11）: Constitution > Domain > Experiment。
+- constitution: 硬边界（不可变路径/符号/契约），human_override 作为运行时修订并入同层。
+- domain: 领域可调范围（领域 policy 的 action_rules + frozen_paths）。
+- experiment: 运行时注入——本轮实验声明的 changed_files（load(changed_files=...)）。
+
+合并规则：命中 constitution deny → denied；命中 domain deny → denied；
+命中 allowed（constitution/domain allow + experiment 声明）→ allowed（L4 需审批）；
+否则默认拒绝。
+- load(goal, risk_level, changed_files) -> PermissionEnvelope：加载全部层并合并。
 - resolve_conflict(layers) -> merged：同 specificity 时高优先级层胜出。
 - evaluate(action, path, envelope) -> allowed / denied / needs_approval。
 """
@@ -14,16 +21,7 @@ from orchestration._common import load_yaml, any_path_matches, path_matches
 from orchestration.decision_engine import metric_policy_dict
 from orchestration.schema import PermissionEnvelope, ResearchGoal
 
-LAYER_PRIORITY = [
-    "constitution",
-    "human_override",
-    "competition_rules",
-    "global",
-    "domain",
-    "goal",
-    "experiment",
-    "agent_suggestion",
-]
+LAYER_PRIORITY = ["constitution", "domain", "experiment"]
 
 
 class PolicyEngine:
@@ -38,6 +36,7 @@ class PolicyEngine:
     # ------------------------------------------------------------------ #
 
     def _load_constitution(self) -> None:
+        """Constitution 层 = immutable_paths.yaml + human_override 运行时修订（同层追加）。"""
         imm = load_yaml(self.root / "constitution" / "immutable_paths.yaml")
         for pat in imm.get("deny_write", []):
             self.rules["constitution"].append(
@@ -47,43 +46,25 @@ class PolicyEngine:
             self.rules["constitution"].append(
                 {"id": f"constitution:allow:{pat}", "action": "write", "path_patterns": [pat], "verdict": "allow"}
             )
-
-    def _load_human_override(self) -> None:
+        # human_override：运行时人工修订，并入 constitution 层（与宪法同档最高优先级）
         hf = self.root / "state" / "human_override.json"
-        if not hf.exists():
-            return
-        override = load_yaml(hf)
-        for pat in override.get("deny_write", []):
-            self.rules["human_override"].append(
-                {"id": f"override:deny:{pat}", "action": "write", "path_patterns": [pat], "verdict": "deny"}
-            )
-        for pat in override.get("allow_write", []):
-            self.rules["human_override"].append(
-                {"id": f"override:allow:{pat}", "action": "write", "path_patterns": [pat], "verdict": "allow"}
-            )
-
-    def _load_global(self) -> None:
-        gp = load_yaml(self.root / "policies" / "global_policy.yaml")
-        for rule in gp.get("action_rules", []):
-            layer = rule.get("layer", "global")
-            if layer not in self.rules:
-                layer = "global"
-            self.rules[layer].append(
-                {
-                    "id": rule.get("id", "global-rule"),
-                    "action": rule.get("action", "write"),
-                    "path_patterns": rule.get("path_patterns", []),
-                    "verdict": rule.get("verdict", "deny"),
-                    "risk_level": rule.get("risk_level"),
-                }
-            )
+        if hf.exists():
+            override = load_yaml(hf)
+            for pat in override.get("deny_write", []):
+                self.rules["constitution"].append(
+                    {"id": f"override:deny:{pat}", "action": "write", "path_patterns": [pat], "verdict": "deny"}
+                )
+            for pat in override.get("allow_write", []):
+                self.rules["constitution"].append(
+                    {"id": f"override:allow:{pat}", "action": "write", "path_patterns": [pat], "verdict": "allow"}
+                )
 
     def _load_domain(self, domain: str) -> None:
         df = self.root / "policies" / "domain" / f"{domain}.yaml"
         if not df.exists():
             return
         domain_policy = load_yaml(df)
-        # 领域级动作规则（如与全局冲突，同 specificity 时 domain 优先于 global）
+        # 领域动作规则（与 constitution 冲突时 constitution 优先）
         for rule in domain_policy.get("action_rules", []):
             self.rules["domain"].append(
                 {
@@ -94,18 +75,37 @@ class PolicyEngine:
                     "risk_level": rule.get("risk_level"),
                 }
             )
+        # 领域冻结路径（domain 层 deny，低于 constitution）
+        for pat in domain_policy.get("frozen_paths", []):
+            self.rules["domain"].append(
+                {"id": f"domain:frozen:{pat}", "action": "write", "path_patterns": [pat], "verdict": "deny"}
+            )
+
+    def _load_experiment(self, changed_files: list[str] | None) -> None:
+        """Experiment 层：本轮实验声明的改动文件（运行时注入，最低优先级 allow）。"""
+        for cf in changed_files or []:
+            if cf:
+                self.rules["experiment"].append(
+                    {"id": f"experiment:declared:{cf}", "action": "write", "path_patterns": [cf], "verdict": "allow"}
+                )
 
     def _load_goal(self, goal: ResearchGoal) -> None:
-        # Goal 冻结范围: research_goal.frozen_scope 指向的 immutable 文件, 与 constitution 合并由 preflight 处理;
-        # 此处将 goal 的硬约束/停止条件注入 stop_after（供 envelope）。
+        # Goal 的冻结范围/停止条件在 build_envelope 中读取 goal 本身
         self._goal = goal
 
-    def load(self, goal: ResearchGoal, risk_level: str | None = None) -> PermissionEnvelope:
-        """加载全部层并输出 permission envelope。risk_level 为当前实验风险（影响审批标记）。"""
+    def load(
+        self,
+        goal: ResearchGoal,
+        risk_level: str | None = None,
+        changed_files: list[str] | None = None,
+    ) -> PermissionEnvelope:
+        """加载全部层并输出 permission envelope。
+
+        risk_level 影响审批标记；changed_files 注入 experiment 层（本轮声明改动）。
+        """
         self._load_constitution()
-        self._load_human_override()
-        self._load_global()
         self._load_domain(goal.domain)
+        self._load_experiment(changed_files)
         self._load_goal(goal)
         return self.build_envelope(goal, risk_level=risk_level)
 
@@ -172,6 +172,7 @@ class PolicyEngine:
         allowed: list[str] = []
         tools: set[str] = set()
 
+        # 执行权限（工具白名单）——global_policy.yaml 仅保留此部分
         gp = load_yaml(self.root / "policies" / "global_policy.yaml")
         tools.update(gp.get("tool_permissions", []))
 
@@ -180,7 +181,7 @@ class PolicyEngine:
                 if rule["action"] != "write":
                     continue
                 for pat in rule["path_patterns"]:
-                    if rule["verdict"] == "deny" and pat not in denied and pat not in {"**"}:
+                    if rule["verdict"] == "deny" and pat not in denied and pat != "**":
                         denied.append(pat)
                     elif rule["verdict"] == "allow" and pat not in allowed:
                         allowed.append(pat)

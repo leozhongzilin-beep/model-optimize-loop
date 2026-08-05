@@ -28,16 +28,6 @@ allow_write:
 
 GLOBAL_POLICY = """\
 version: 1
-priority_order: [constitution, human_override, global, domain, goal, experiment, agent_suggestion]
-action_rules:
-  - id: default_allow_read
-    action: read
-    path_patterns: ["**"]
-    verdict: allow
-  - id: default_deny_write
-    action: write
-    path_patterns: ["**"]
-    verdict: deny
 tool_permissions: [filesystem.read, filesystem.write_scoped, git.diff, training.run]
 """
 

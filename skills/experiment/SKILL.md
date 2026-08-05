@@ -10,11 +10,13 @@ Experiment Agent = 受约束的自主科研工程师。执行单轮
 `Observe → Diagnose → Plan → Execute → Evaluate → Review → Learn`，保持目标/约束/可追踪/可回滚/可复现。
 
 ## 必读文件（每轮第一动作）
-1. `state/context_bundle.md`（context_builder 生成的最小上下文；不存在则先 `python -m orchestration.context_builder`）
-2. `constitution/constitution.md`
-3. `state/research_state.json` + `state/active_run.json`
-4. 生效 envelope（`policy_engine.load(research_goal, risk_level)`）
-5. 本 Skill（此文件）
+1. `state/context_bundle.md` —— **唯一入口**（context_builder 生成，已内嵌宪法摘要 / Goal /
+   生效 Envelope / Best / 最近实验 / 记忆 / 代码结构 / 资源状态；不存在则先
+   `python -m orchestration.context_builder`）
+2. 本 Skill（此文件）
+
+> **无需再读** constitution / research_goal / research_state / policies —— bundle 已包含。
+> 仅当 bundle 缺失关键字段时才按需回读源文件。
 
 ## 单轮协议（PRD §4.6 第 1–19 步）
 1. 读 context_bundle → 2. 读 Best 的 EPE·PVB·L2 + 收敛 + corner/dense 分布
@@ -66,5 +68,6 @@ Experiment Agent = 受约束的自主科研工程师。执行单轮
 - 用户暂停/终止/人工审批未决（L4）
 
 ## 上下文压缩后重读
-`constitution/constitution.md` → `state/research_state.json` → `state/active_run.json` →
-生效 policy → 当前 experiment plan。
+1. `state/context_bundle.md`（唯一入口，已含宪法摘要 / Goal / Envelope / Best / 最近实验）
+2. `state/active_run.json`（当前实验计划与状态，bundle 生成后可能已变）
+> 决策判定前如 best/预算已更新，可补读 `state/research_state.json`（仅数百字节）。

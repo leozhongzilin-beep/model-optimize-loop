@@ -48,6 +48,21 @@ class ContextBuilder:
                 lines.append(f"  {child.name}")
         return "\n".join(lines) or "（领域仓库为空/不可达）"
 
+    def _envelope_summary(self, goal: ResearchGoal) -> str:
+        """生效权限包摘要（policy_engine.load）。失败时降级提示，不阻断 bundle。"""
+        try:
+            from orchestration.policy_engine import PolicyEngine
+
+            env = PolicyEngine(self.root).load(goal)
+            return (
+                f"- allowed_paths: {', '.join(env.allowed_paths) or '（无）'}\n"
+                f"- denied_paths: {', '.join(env.denied_paths) or '（无）'}\n"
+                f"- tool_permissions: {', '.join(env.tool_permissions) or '（无）'}\n"
+                f"- stop_after: {env.stop_after or {}}"
+            )
+        except Exception as e:
+            return f"（无法生成 envelope: {e}）"
+
     def build(
         self,
         *,
@@ -107,11 +122,14 @@ class ContextBuilder:
             f"no_improvement_rounds={state.no_improvement_rounds}/{goal.stop_policy.no_improvement_rounds}",
             f"- 黑名单: {state.blacklist or '空'}",
             "",
-            "## 3. Best Run 与 Baseline",
+            "## 3. 生效 Envelope（权限包）",
+            self._envelope_summary(goal),
+            "",
+            "## 4. Best Run 与 Baseline",
             best_line,
             f"- Baseline run: `{state.baseline_run or 'N/A'}`",
             "",
-            "## 4. 最近实验",
+            "## 5. 最近实验",
         ]
         if recent:
             for exp in recent:
@@ -124,7 +142,7 @@ class ContextBuilder:
 
         lines += [
             "",
-            "## 5. 相关记忆 / 历史经验 / 黑名单",
+            "## 6. 相关记忆 / 历史经验 / 黑名单",
         ]
         if memory:
             for title, content in memory:
@@ -154,12 +172,12 @@ class ContextBuilder:
 
         lines += [
             "",
-            "## 6. 代码结构摘要",
+            "## 7. 代码结构摘要",
             "```",
             code,
             "```",
             "",
-            "## 7. 资源状态",
+            "## 8. 资源状态",
         ]
         if resource_status:
             for k, v in resource_status.items():
@@ -168,11 +186,10 @@ class ContextBuilder:
             lines.append("- 未采集")
         lines += [
             "",
-            "## 8. 本轮到读",
-            "- `constitution/constitution.md`（全量）",
-            "- `state/research_goal.json` + `state/active_run.json`",
-            f"- `skills/{current_skill}/SKILL.md`",
-            "- 生效 policy：`policies/global_policy.yaml` + domain/goal policy",
+            "## 9. 本轮到读（最小集）",
+            "- 本 bundle = **唯一入口**（已内嵌宪法摘要 / Goal / Envelope / Best / 最近实验 / 记忆 / 代码结构 / 资源状态）",
+            f"- `skills/{current_skill}/SKILL.md`（本轮角色协议）",
+            "- 按需补充（仅当 bundle 缺失关键字段时）：`state/research_goal.json` / `state/research_state.json` / 生效 policy",
             "",
         ]
         return "\n".join(lines)

@@ -125,17 +125,33 @@ def primary_floor_violated(result: dict[str, float], goal: ResearchGoal) -> list
     return violations
 
 
-def _trade_rule_triggered(result: dict[str, float], baseline: dict[str, float], goal: ResearchGoal):
-    """返回第一条被触发的 trade_rule（未触发 → None）。"""
+def _find_covering_trade_rule(
+    result: dict[str, float],
+    baseline: dict[str, float],
+    goal: ResearchGoal,
+    all_regressed: dict[str, float],
+):
+    """返回第一条「触发 且 allowance 覆盖全部劣化指标」的 trade_rule（无 → None）。
+
+    修复（原 _trade_rule_triggered）：原实现返回第一条被触发的规则即停——若它的
+    allowance 覆盖不了全部劣化指标，后续即使有允许集更宽的规则也被遮蔽 → 误拒。
+    现改为：触发 + 覆盖两者都满足才返回，保证靠后的宽允许规则能参与判定。
+    """
     for rule in goal.trade_rules:
         trig = rule.trigger
         metrics = trig.metric if isinstance(trig.metric, list) else [trig.metric]
-        for m in metrics:
-            if m not in result or m not in baseline:
-                continue
-            chg = relative_change(result[m], baseline[m], _metric_direction(goal, m))
-            if chg >= trig.improve_at_least:
-                return rule
+        triggered = any(
+            m in result
+            and m in baseline
+            and relative_change(result[m], baseline[m], _metric_direction(goal, m))
+            >= trig.improve_at_least
+            for m in metrics
+        )
+        if not triggered:
+            continue
+        allow = rule.allow.regress
+        if all(name in allow and reg <= allow[name] for name, reg in all_regressed.items()):
+            return rule
     return None
 
 
@@ -288,8 +304,8 @@ def evaluate(
             if reg > 0:
                 all_regressed[name] = reg
 
-    # trade_rules
-    rule = _trade_rule_triggered(result, baseline, goal)
+    # trade_rules: 选第一条「触发 + 覆盖全部劣化指标」的规则（覆盖判定已内聚到选择函数）
+    rule = _find_covering_trade_rule(result, baseline, goal, all_regressed)
 
     accepted = False
     keep_as_best = False
@@ -300,14 +316,9 @@ def evaluate(
         keep_as_best = True
         accept_reason = "primary_improved_and_secondary_ok"
     elif rule is not None:
-        allow = rule.allow.regress
-        covered = all(
-            name in allow and reg <= allow[name] for name, reg in all_regressed.items()
-        )
-        if covered:
-            accepted = True
-            keep_as_best = prim_chg >= 0  # 主指标退化 → 仅 candidate
-            accept_reason = f"trade_rule:{rule.id}"
+        accepted = True
+        keep_as_best = prim_chg >= 0  # 主指标退化 → 仅 candidate
+        accept_reason = f"trade_rule:{rule.id}"
 
     # 5) 判定
     if not accepted:

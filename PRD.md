@@ -23,6 +23,7 @@
 | Q8 | 审查 | **C**：确定性守卫（Python）+ 日常同窗口 reviewer skill + 晋级/高风险独立只读子代理 |
 | Q9 | Policy Engine | **A**：分层 YAML + `policy_engine.py` 合并 + `approval_gate.py`，输出 permission envelope |
 | Q10 | 记忆/Context Builder | **A**：四层文件化 + `context_builder.py` → `context_bundle.md`；v1 不引 loop-context |
+| Q11 | Policy Engine 层数 | **C**：8 层 → 3 层（Constitution>Domain>Experiment）。`competition_rules`/`agent_suggestion` 空壳删除（无 loader/无数据）；`global` 与 constitution 逐字重复 → 并入宪法层（仅留 tool_permissions）；`goal` 仅传停止条件；`human_override` 并入宪法层（运行时修订）；`experiment` 层激活 = 运行时 `plan.changed_files` 注入。若未来参加外部比赛，恢复 `policies/competition.yaml` + `_load_competition()`（~10 行） |
 
 ---
 
@@ -147,7 +148,7 @@ D:\codesforOpenCode\
 - 输入：constitution/*.yaml、policies/*.yaml、当前 goal、人工覆盖
 - 输出：`PermissionEnvelope`（放行路径/工具、审批需求、停止条件、metric_policy 生效版）
 - 接口：`load(goal) -> Envelope`、`resolve_conflict(layers) -> merged`、`evaluate(action, envelope) -> allowed/denied/needs_approval`
-- 优先级链（Spec §16.2）：Constitution > Human Override > 比赛规则 > Global > Domain > Goal > Experiment > Agent 建议。
+- 优先级链（Spec §16.2，收敛为三层，见 Q11）：Constitution > Domain > Experiment。human_override 并入 Constitution 层；competition_rules/global/goal/agent_suggestion 删除或并入（详见 Q11）。
 
 **M3. approval_gate**
 - 输入：实验计划（含 risk_level）、审批模式
@@ -288,7 +289,7 @@ D:\codesforOpenCode\
   - 被 trade_rule 接受但主指标退化的运行 → KEEP_AS_CANDIDATE 入 Pareto front，不顶 Best。
 - **风险/审批**（Spec §9.4）：L0/L1 免审，L2 视 policy，L3 建议审，L4 强制审，L5 硬拒。写 `policies/approval_policy.yaml`。
 - **预算/停止**（Spec §15.4）：`max_iterations`、`max_gpu_hours`、`max_single_run_hours`、连续 N 轮无显著改善即停；满足任一条件可终止。写 `policies/stop_policy.yaml`。
-- **Policy 优先级**（Spec §16.2）：Constitution > Human Override > 比赛规则 > Global > Domain > Goal > Experiment > Agent 建议。
+- **Policy 优先级**（Spec §16.2，收敛为三层，见 Q11）：Constitution > Domain > Experiment。human_override 并入 Constitution 层；competition_rules/global/goal/agent_suggestion 删除或并入（详见 Q11）。
 
 ### 4.6 循环状态机（单轮 pipeline）
 
@@ -427,7 +428,7 @@ orchestration/context_builder.py → state/context_bundle.md   # 每轮唯一入
 | 模块 | 关键测试 |
 |---|---|
 | M1 schema | ResearchGoal/Candidate 校验：缺假设块拒绝 L2+ 类型；多变量未标 exploratory 拒绝；trade_rules 结构非法拒绝 |
-| M2 policy_engine | 优先级链合并；envelope 正确输出放行/拒绝/审批；人工覆盖（Human Override）压过 Domain |
+| M2 policy_engine | 三层合并；envelope 正确输出放行/拒绝/审批；人工覆盖（并入 Constitution）压过 Domain；experiment 层声明文件放行、领域冻结拒绝 |
 | M3 approval_gate | L0/L1 放行、L3 建议审、L4 强制审、L5 硬拒 |
 | M4 preflight | 改 immutable_paths → REJECT；protected_symbols 哈希变化 → REJECT；允许目录 → PASS |
 | M5 decision_engine | **核心**：主指标改善+辅指标达标→KEEP；主指标无改善→REJECT；主指标改善5%辅指标劣化10%（trade_rule1 触发）→接受；辅指标改善10%主指标劣化1%（trade_rule2 触发）→接受；主指标劣化超 primary_floor→任何 trade_rule 不豁免→REJECT；单 seed 结构改动→RUN_CONFIRMATION；falsification 触发→FALSIFIED |

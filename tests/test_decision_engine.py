@@ -125,6 +125,26 @@ class TestTradeRules:
         d = call({"EPE": 5.26, "L2": 11200.0, "PVB": 200.0, "runtime_ms": 1000.0})
         assert d.decision == "REJECT"
 
+    def test_covering_rule_wins_over_first_triggered(self):
+        # 回归: 旧实现只取第一条被触发的规则, 若其 allowance 覆盖不了全部劣化指标,
+        # 后续更宽的规则被遮蔽 → 误拒。规则 B(触发+宽允许) 应胜过规则 A(触发+窄允许)。
+        g = goal(trade_rules=[
+            {
+                "id": "A",
+                "trigger": {"metric": "EPE", "improve_at_least": 0.05},
+                "allow": {"regress": {"L2": 0.10, "PVB": 0.10}},
+            },
+            {
+                "id": "B",
+                "trigger": {"metric": "PVB", "improve_at_least": 0.08},
+                "allow": {"regress": {"L2": 0.30}},
+            },
+        ])
+        # EPE +6% (触发 A), PVB +8% (触发 B), L2 -12% (>A 允许 10%, 但 <=B 允许 30%)
+        d = call({"EPE": 5.26, "L2": 11200.0, "PVB": 184.0, "runtime_ms": 1000.0}, g=g)
+        assert d.decision == "KEEP_AS_BEST"
+        assert "trade_rule" in d.reason
+
     def test_primary_floor_no_exemption_rollbacks(self):
         # 主指标退化 60% 越过 floor 8.0，即使 L2 大幅改善触发 rule2 也不豁免 → ROLLBACK
         d = call({"EPE": 9.0, "L2": 8000.0, "PVB": 200.0, "runtime_ms": 1000.0})

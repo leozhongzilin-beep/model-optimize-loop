@@ -82,3 +82,44 @@ def test_evaluate_needs_approval_for_high_risk(tmp_framework):
     env = pe.load(_goal(), risk_level="L4")
     # L4 写 dev 允许目录 → needs_approval
     assert pe.evaluate("write", "dev/MorphKANILT.py", env) == "needs_approval"
+
+
+def test_experiment_layer_declared_change_allowed(tmp_framework):
+    # experiment 层：本轮声明的改动文件（即使不在宪法/领域 allow 宽范围内）→ allowed
+    pe = PolicyEngine(tmp_framework)
+    env = pe.load(_goal(), changed_files=["scripts/mystery.py"])
+    assert "scripts/mystery.py" in env.allowed_paths
+    assert pe.evaluate("write", "scripts/mystery.py", env) == "allowed"
+    # 未声明的文件不因 experiment 层放行 → 默认拒绝
+    assert pe.evaluate("write", "scripts/other.py", env) == "denied"
+
+
+def test_domain_frozen_path_denied(tmp_framework, tmp_path):
+    # 领域冻结路径：独立策略目录验证（不影响共享 fixture 的 dev/ 断言）
+    import shutil
+
+    fw = tmp_path / "fw"
+    shutil.copytree(tmp_framework, fw)
+    dom = fw / "policies" / "domain" / "ai_ilt.yaml"
+    dom.write_text(
+        dom.read_text(encoding="utf-8") + "frozen_paths:\n  - \"**/dev/KAUNetILT.py\"\n",
+        encoding="utf-8",
+    )
+    pe = PolicyEngine(fw)
+    env = pe.load(_goal())
+    # 领域冻结 beats 宪法/领域 allow：dev/KAUNetILT.py 本可写，被 frozen 拒绝
+    assert "**/dev/KAUNetILT.py" in env.denied_paths
+    assert pe.evaluate("write", "dev/KAUNetILT.py", env) == "denied"
+
+
+def test_human_override_merged_into_constitution(tmp_framework):
+    # human_override 不再独立成层，而是并入 constitution 层：仍是最强运行时修订
+    import json
+
+    (tmp_framework / "state" / "human_override.json").write_text(
+        json.dumps({"deny_write": ["**/dev/KAUNetILT.py"]}), encoding="utf-8"
+    )
+    pe = PolicyEngine(tmp_framework)
+    env = pe.load(_goal())
+    assert env.source_layers == ["constitution", "domain"]  # 无独立 human_override 层
+    assert pe.evaluate("write", "dev/KAUNetILT.py", env) == "denied"

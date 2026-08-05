@@ -171,6 +171,39 @@ class Runner:
         )
         return result
 
+    def launch_detached(self, spec: RunSpec, state_dir: str | None = None) -> int:
+        """非阻塞启动训练并持久化重启 spec（供 watchdog 监控/重启）。
+
+        - 与阻塞的 ``run()`` 不同：立即返回 pid，进程在后台运行。
+        - 若给定 ``state_dir``（框架 state/ 目录），会调用 watchdog.record_launch
+          写入 restart_spec.json + active_run.json pid。
+        - 日志追加写入 spec.stdout_path / spec.stderr_path（默认 logs/<exp>.stdout.log）。
+        """
+        cmd = self.build_command(spec)
+        # 日志路径相对 spec.workspace 解析（与 watchdog 一致），非父进程 cwd
+        ws = Path(spec.workspace)
+        out_path = ws / (spec.stdout_path or f"logs/{spec.experiment_id}.stdout.log")
+        err_path = ws / (spec.stderr_path or f"logs/{spec.experiment_id}.stderr.log")
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        err_path.parent.mkdir(parents=True, exist_ok=True)
+
+        env = dict(os.environ)
+        env.update(spec.env or {})
+
+        proc = subprocess.Popen(
+            cmd,
+            cwd=spec.workspace,
+            stdout=out_path.open("a", encoding="utf-8", errors="replace"),
+            stderr=err_path.open("a", encoding="utf-8", errors="replace"),
+            env=env,
+        )
+        if state_dir:
+            # 延迟导入避免 circular import（watchdog 依赖 runner）
+            from orchestration.watchdog import record_launch
+
+            record_launch(spec, proc.pid, state_dir)
+        return proc.pid
+
     # ------------------------------------------------------------------ #
     # ssh 结果拉回
     # ------------------------------------------------------------------ #

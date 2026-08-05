@@ -16,6 +16,7 @@ deny_write:
   - "**/kernel/**"
   - "**/lithobench/**"
   - "**/evaluate.py"
+  - "**/evaluation/**"
   - "**/dataset.py"
   - "**/model.py"
   - "**/pyilt/evaluation.py"

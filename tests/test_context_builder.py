@@ -42,6 +42,20 @@ def test_bundle_contains_minimal_fields(tmp_framework):
     assert "corner loss 有效" in md
 
 
+def test_bundle_embeds_envelope_and_single_entry(tmp_framework):
+    cb = ContextBuilder(tmp_framework)
+    md = cb.build(goal=_goal(), state=_state(), recent_experiments=_exps(2))
+    # 生效 Envelope 内嵌（不再要求逐文件读 policy）
+    assert "生效 Envelope" in md
+    assert "allowed_paths" in md
+    assert "denied_paths" in md
+    assert "tool_permissions" in md
+    # 本轮到读 = 唯一入口（不再列多文件必读清单）
+    assert "本 bundle = **唯一入口**" in md
+    assert "constitution/constitution.md（全量）" not in md
+    assert "policies/global_policy.yaml + domain/goal policy" not in md
+
+
 def test_bundle_caps_recent_experiments(tmp_framework):
     cb = ContextBuilder(tmp_framework)
     md = cb.build(goal=_goal(), state=_state(), recent_experiments=_exps(8))

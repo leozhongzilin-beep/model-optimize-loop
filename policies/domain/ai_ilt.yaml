@@ -68,3 +68,8 @@ tunable_params:
 frozen_train_conditions:
   benchmark: "MetalSet"
   seed: 2026
+
+# ---- 领域冻结路径（domain 层 deny，低于 constitution，高于 experiment）----
+# 领域专属的冻结文件放这里（如各变体共用的模型定义/种子文件）。
+# 当前为空：评测契约与 config/lithosimple.txt 等已由 constitution 层覆盖。
+frozen_paths: []
