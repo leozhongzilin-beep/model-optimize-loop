@@ -2,7 +2,7 @@
 
 **Loop Engineering for AI Research** —— 一个让 AI 在明确目标、科研约束与资源预算下**持续自主迭代优化模型**的研究工程框架。
 
-首个验证场景：**AI-ILT**（在 `D:\codesforOpenCode\codes\lithobench-main` 上持续优化 ILT 模型的 EPE）。
+首个验证场景：**AI-ILT**（持续优化 ILT 模型的评价指标）。
 
 > 停止手动 prompt。设计一个 loop，让它替你持续做科研。
 
@@ -106,7 +106,7 @@ cd model-optimize-loop
 在整个项目树中的推荐落点（与领域仓库同级）：
 
 ```
-D:\codesforOpenCode\
+Research\
 ├── model-optimize-loop\    # 本框架（你 clone 下来的位置）
 └── codes\
     └── lithobench-main\    # 领域仓库（ILT 代码，需另外 clone）
