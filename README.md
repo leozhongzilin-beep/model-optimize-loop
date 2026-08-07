@@ -131,7 +131,7 @@ Python ≥ 3.10。
 pytest
 ```
 
-181 tests 全绿即部署成功。
+257 tests 全绿即部署成功。
 
 ### 4. 配置领域仓库路径（如未使用默认布局）
 
@@ -255,7 +255,7 @@ python -m orchestration.learn --diagnose "复杂testcase边缘 EPE 差" --top-k 
 ## 测试
 
 ```powershell
-pytest          # 181 tests 全绿（M1–M13 单元 + pipeline 集成）
+pytest          # 257 tests 全绿（M1–M13 单元 + pipeline 集成 + 回滚调度/报告/守卫）
 ```
 
 只测外部行为（喂入构造输入、断言结构化输出），不测实现细节。覆盖：schema 校验规则、decision_engine
@@ -273,6 +273,38 @@ registry lineage/无改善判定/TSV 导出、runner 命令构造与异常分类
 - ✅ 对真实 `codes/lithobench-main` 跑通端到端集成冒烟（preflight 8 项检查 PASS、命令构造、决策判定、中断恢复）
 - ⏳ **待运行时验证**（需 GPU / 真实训练，见 `TODO.md`）：真实 5 轮闭环、`/loop-start` kickoff 交互验证、
   Spec §33 验收（权限/恢复/上下文遗忘/决策测试）、首份 `reports/EXP-XXXX.md`
+
+## 更新日志
+
+### V0.3（2026-08-08）
+
+PRD `rollback-dispatch-autonomous-loop` 全量落地（M1–M4）+ 两项运行时定案。**测试 257 全绿、ruff 干净。**
+
+**回滚调度层（M1+M2）**
+- `RollbackDispatcher`：五类触发源（decision_engine / preflight / runner / reviewer / watchdog）统一入口，
+  `from_state` 从 `active_run.json` 自动推断，消除调用方硬编码
+- worktree / in-place 双模式回滚 + `WorktreeManager` 物理 teardown；失败自动重试（默认 3 次）
+  → 耗尽转人工 `ROLLBACK_EXHAUSTED`（registry 状态 + recovery_action 暂停 loop）
+- watchdog `RESTART_EXHAUSTED` 已接线 → `dispatch(source="watchdog")`
+
+**修改报告 + 报告通道（M3）**
+- `ChangeReport`：每轮改动追加 `CHANGE_REPORT.jsonl`（append-only），决策后回填结果；
+  人类可读视图 `CHANGE_REPORT.md`（唯一报告位置）
+- `ReportChannel`：高风险结论（ROLLBACK / ROLLBACK_EXHAUSTED / REQUEST_HUMAN_REVIEW / STOP_*）入待通知队列
+- loop_harness 全流程接线：`record_commit` → `backfill_result` → `write_markdown` → 高风险入队
+
+**知识沉淀修复（M4）**
+- `learn()` 触发矩阵收敛：只记 `KEEP_AS_BEST / KEEP_AS_CANDIDATE / RUN_CONFIRMATION(同 seed) / ROLLBACK`，
+  **排除 `REJECT / REQUEST_HUMAN_REVIEW`**（防污染 match_experience 检索）
+- `decision_engine` 重排：主指标明显恶化 → `ROLLBACK` 先于证伪 `REJECT` 短路（证伪 + 恶化也回滚）
+
+**运行时定案**
+- **watchdog 默认停滞阈值 1h → 30min**（`DEFAULT_INTERVAL_H=0.5` 统一常量 + 调度脚本 `IntervalMinutes=30`）
+- **训练启动规则**：长时间训练一律 `Runner.launch_detached`（后台 + 持久化 restart_spec + watchdog 定时跟踪），
+  禁用阻塞式 `Runner.run` 前台等待
+- **启动前守卫 `launch_guard`**：每次 `launch_detached` 在 Popen 前自动清理上一轮遗留进程
+  （restart_spec / active_run 记录的 pid 存活则 `kill_process_tree` + alive 复验 + 审计）+ GPU 显存占用检查
+  （> 6144MB 且无已知进程 → `GPU_WARN` 警告，不阻断启动），`guard=False` 可禁用
 
 ## 文档索引
 
