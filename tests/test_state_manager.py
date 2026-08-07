@@ -58,6 +58,57 @@ def test_preflight_reject_revise_plan(tmp_path):
     assert sm.restore()["state"] == "CREATE_WORKSPACE"
 
 
+# ---- COMMIT_CHANGE 状态（Spec §10.2 worktree 实验：Preflight → Commit → Train）----
+
+
+def test_commit_change_state_valid_and_walks_to_training(tmp_path):
+    sm = StateManager(tmp_path)
+    sm.transition("PREFLIGHT_REVIEW", "COMMIT_CHANGE")
+    assert sm.restore()["state"] == "COMMIT_CHANGE"
+    sm.transition("COMMIT_CHANGE", "RUN_TRAINING")
+    assert sm.restore()["state"] == "RUN_TRAINING"
+
+
+def test_commit_change_can_rollback(tmp_path):
+    sm = StateManager(tmp_path)
+    sm.transition("PREFLIGHT_REVIEW", "COMMIT_CHANGE")
+    sm.transition("COMMIT_CHANGE", "ROLLBACK")
+    assert sm.restore()["state"] == "ROLLBACK"
+
+
+def test_invalid_transition_to_commit_change_rejected(tmp_path):
+    sm = StateManager(tmp_path)
+    with pytest.raises(ValueError):
+        sm.transition("RUN_TRAINING", "COMMIT_CHANGE")  # 只能从 PREFLIGHT_REVIEW 进入
+
+
+def test_transition_persists_worktree_metadata(tmp_path):
+    sm = StateManager(tmp_path)
+    sm.transition(
+        "CREATE_WORKSPACE", "APPLY_CHANGES",
+        {
+            "experiment_id": "EXP-0042",
+            "workspace": "C:/ws/workspaces/EXP-0042",
+            "branch": "exp/EXP-0042",
+            "parent_commit": "abc123",
+            "worktree_path": "C:/ws/workspaces/EXP-0042",
+        },
+    )
+    run = sm.restore()
+    assert run["parent_commit"] == "abc123"
+    assert run["worktree_path"] == "C:/ws/workspaces/EXP-0042"
+    assert run["workspace"] == "C:/ws/workspaces/EXP-0042"
+    assert run["branch"] == "exp/EXP-0042"
+
+
+def test_transition_worktree_metadata_defaults_none(tmp_path):
+    sm = StateManager(tmp_path)
+    sm.transition("IDLE", "LOAD_CONTEXT", {"experiment_id": "EXP-0042"})
+    run = sm.restore()
+    assert run["parent_commit"] is None
+    assert run["worktree_path"] is None
+
+
 def test_rollback_to_idle(tmp_path):
     sm = StateManager(tmp_path)
     sm.transition("RUN_TRAINING", "ROLLBACK")

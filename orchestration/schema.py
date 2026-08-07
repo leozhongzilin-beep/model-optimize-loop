@@ -300,7 +300,8 @@ class ExperimentRecord(BaseModel):
     goal_id: str
     type: str
     status: Literal[
-        "RUNNING", "COMPLETED", "FAILED", "CRASHED", "TIMEOUT", "OOM", "INVALID", "ROLLED_BACK"
+        "RUNNING", "COMPLETED", "FAILED", "CRASHED", "TIMEOUT", "OOM", "INVALID",
+        "ROLLED_BACK", "ROLLBACK_EXHAUSTED",
     ] = "RUNNING"
     hypothesis: str | None = None
     branch: str | None = None

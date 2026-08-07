@@ -28,3 +28,8 @@ target-version = "py310"
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "W"]
 ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+# pytest fixture 经测试参数解析（import-as-fixture 模式）：F401/F811 为误报。
+# assert_framework_untouched 由 tests/loop_harness 导出、供各测试类作参数引用。
+"tests/test_loop_rounds.py" = ["F401", "F811"]

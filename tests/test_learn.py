@@ -75,14 +75,49 @@ class TestRecordTriggers:
         assert d is None
         assert load_experiences(f) == []
 
-    def test_rollback_not_recorded(self, tmp_path):
+    def test_human_review_not_recorded(self, tmp_path):
+        # 待人工审查的未验证结果不记录（L3/L4 晋级待审 / 指标改善但假设证伪）——
+        # 评审通过前不当作确认知识，避免污染 match_experience 检索
+        f = tmp_path / "exp.jsonl"
+        for reason in ("promotion_requires_independent_review",
+                       "metrics_improved_but_hypothesis_falsified"):
+            d = learn(
+                candidate=cand(), result={"EPE": 5.2}, baseline={"EPE": 5.6},
+                decision=Decision(experiment_id="EXP-0042", decision="REQUEST_HUMAN_REVIEW",
+                                  reason=reason),
+                goal=goal(), registry=Registry(tmp_path / "reg"), experience_file=f,
+            )
+            assert d is None, reason
+        assert load_experiences(f) == []
+
+    def test_rollback_with_regression_recorded(self, tmp_path):
+        # M4: 主指标明显恶化 → ROLLBACK 记录负面知识（负面方向被回滚，供 match_experience 检索）
         f = tmp_path / "exp.jsonl"
         d = learn(
             candidate=cand(), result={"EPE": 6.0}, baseline={"EPE": 5.6},
             decision=decision("ROLLBACK"), goal=goal(),
             registry=Registry(tmp_path / "reg"), experience_file=f,
         )
-        assert d is None
+        assert d is not None
+        assert d["outcome"] == "negative"
+        assert d["rolled_back"] is True
+        assert d["decision"] == "ROLLBACK"
+        assert d["reason"] == "r"
+        assert d["delta_rel"] < 0
+
+    def test_rollback_run_failure_recorded_no_metrics(self, tmp_path):
+        # run 失败 ROLLBACK 无主指标 → 仍记录（delta_rel=None），负面方向可检索
+        f = tmp_path / "exp.jsonl"
+        d = learn(
+            candidate=cand(), result={}, baseline={},
+            decision=Decision(experiment_id="EXP-0042", decision="ROLLBACK",
+                              reason="run_failed_auto_rollback"),
+            goal=goal(), registry=Registry(tmp_path / "reg"), experience_file=f,
+        )
+        assert d is not None
+        assert d["rolled_back"] is True
+        assert d["delta_rel"] is None
+        assert d["reason"] == "run_failed_auto_rollback"
 
     def test_keep_as_candidate_primary_regressed(self, tmp_path):
         f = tmp_path / "exp.jsonl"
@@ -201,6 +236,33 @@ class TestMatchExperience:
         # 与 "corner EPE 高" 重叠更多的 EXP-0001 排第一
         assert hits[0]["experiment_id"] == "EXP-0001"
         assert hits[0]["match_score"] >= hits[1]["match_score"]
+
+    def test_rolled_back_record_retrievable_by_match(self, tmp_path):
+        # M4: 回滚负面知识可经 match_experience 检索（diagnosis 词重叠 + rolled_back 标记）
+        f = tmp_path / "exp.jsonl"
+        learn(
+            candidate=cand(
+                experiment_id="EXP-0099", parent_run_id=None,
+                hypothesis_block={
+                    "observation": "corner EPE 高",
+                    "diagnosis": "corner EPE 高，损失对边界惩罚不足",
+                    "hypothesis": "corner loss 降低 corner EPE",
+                    "change": "corner_loss.py + weight 0.5",
+                    "falsification_condition": "EPE 改善<0.1",
+                },
+            ),
+            result={"EPE": 6.1}, baseline={"EPE": 5.6},
+            decision=Decision(experiment_id="EXP-0099", decision="ROLLBACK",
+                              reason="primary_regressed_rollback"),
+            goal=goal(), registry=Registry(tmp_path / "reg"), experience_file=f,
+        )
+        hits = match_experience(
+            metric="EPE", change_type="LOSS_CHANGE",
+            diagnosis_text="corner EPE 高 边界惩罚不足", experience_file=f,
+        )
+        assert len(hits) == 1
+        assert hits[0]["rolled_back"] is True
+        assert hits[0]["outcome"] == "negative"
 
 
 class TestCli:

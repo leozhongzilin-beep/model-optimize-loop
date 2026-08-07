@@ -17,12 +17,17 @@ Reviewer。**不信任 Experiment Agent 的自我描述**，只基于 Git diff�
 | ③ 晋级/高风险 | 独立只读子代理（只读工具 + 独立指令） | 仅 L3+ 改动 且 KEEP_AS_BEST/promotion | 高，按需 |
 
 ## 必读文件
-- `state/context_bundle.md`、`state/research_state.json`、`state/active_run.json`
+- `state/context_bundle.md`、`state/research_state.json`、`state/active_run.json`、`state/worktree_state.json`
 - `git diff`（domain repo / worktree）、`registry/experiments.db`（experiment/metrics/decisions）
 - `constitution/immutable_paths.yaml` + `protected_symbols.yaml` + `evaluation_contract.yaml`
+- worktree 模式审查差异（Spec §10.3，worktree 目录为 `workspaces/EXP-XXXX`）：
+  · 单文件改动：`git -C workspaces/EXP-XXXX diff <parent_commit> -- <file>`
+  · 跨分支对比：`git -C workspaces/EXP-XXXX diff main...exp/EXP-XXXX`
+  · 实验提交内容：`git -C workspaces/EXP-XXXX show --name-only --format=fuller <commit>`
 
 ## 可调用工具（只读优先）
-- `git diff/status/log`、`registry.query`、`preflight.run`（只读校验）、`orchestration.decision_engine`（复核）
+- `git diff/status/log/show`、`git -C workspaces/EXP-XXXX ...`（worktree 内只读）、`registry.query`、
+  `preflight.run`（只读校验）、`orchestration.decision_engine`（复核）
 - 独立只读子代理：仅 read-only 工具 + 独立指令，用于晋级/高风险
 
 ## 禁止动作
@@ -41,15 +46,22 @@ Reviewer。**不信任 Experiment Agent 的自我描述**，只基于 Git diff�
 - [ ] 结果是否与实验假设一致
 - [ ] 是否重复已有失败实验
 - [ ] 结论是否有证据支撑（无证据 → 无效）
+- [ ] 实验提交是否只含声明 changed_files（混入 checkpoint/log 等产物 → INVALID，Spec §10.3）
 
 ## 输出 Schema
 `ReviewVerdict { status: VALID | INVALID, findings[], decision: KEEP_AS_BEST | KEEP_AS_CANDIDATE | REJECT | REQUEST_HUMAN_REVIEW, evidence[] }`
 写入 registry（decision 表，decided_by=reviewer）。
 
 ## 决策原则
-- INVALID 的常见触发：冻结文件被改、manifest drift、缺复现字段、结论无证据、只报最佳 seed、数据泄漏。
-- INVALID → 自动回滚（`ROLLBACK`）并通知 Experiment。
-- L3+/KEEP_AS_BEST → 派发独立只读子代理；子代理结论与本次复核不一致 → 转 REQUEST_HUMAN_REVIEW。
+- INVALID 的常见触发：冻结文件被改、manifest drift、缺复现字段、结论无证据、只报最佳 seed、数据泄漏、
+  实验 commit 混入未声明文件/产物（worktree 模式）。
+- INVALID → 自动回滚（`ROLLBACK`）：调用 `RollbackDispatcher(root, domain_repo_root).dispatch_rollback(
+  experiment_id, reason, source="reviewer", changed_files, ...)`（统一入口，幂等；from_state
+  从 active_run.json 推断），并通知 Experiment；高风险结论经报告通道
+  `ReportChannel(root).enqueue(level="high", title="ROLLBACK: ...", detail=reason, ...)` 入待通知队列。
+- L3+/KEEP_AS_BEST → 派发独立只读子代理（scope 9 独立只读审查：自动执行、不停 loop）；
+  子代理结论与本次复核不一致 → 转 REQUEST_HUMAN_REVIEW。审查结论（通过/驳回/分歧）经报告通道
+  告知用户：高风险（REQUEST_HUMAN_REVIEW / ROLLBACK）enqueue high，其余打印会话输出即可。
 
 ## 证据要求
 每条 finding 必须附具体证据（diff 行、哈希值、指标数字、缺失字段名）。

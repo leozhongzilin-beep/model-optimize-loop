@@ -16,7 +16,7 @@ from orchestration.learn import learn, match_experience
 from orchestration.policy_engine import PolicyEngine
 from orchestration.preflight import Preflight
 from orchestration.registry import Registry
-from orchestration.rollback import RollbackExecutor
+from orchestration.rollback_dispatcher import RollbackDispatcher
 from orchestration.runner import Runner
 from orchestration.schema import (
     Candidate,
@@ -53,6 +53,13 @@ def fake_train(tmp_domain: Path, epe: float) -> Path:
 
 def git(cwd: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True)
+
+
+def git_out(cwd: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(cwd), *args], check=True, capture_output=True,
+        text=True, encoding="utf-8",
+    ).stdout.strip()
 
 
 class TestKeepBestPipeline:
@@ -176,8 +183,8 @@ class TestRollbackPipeline:
         assert d.decision == "ROLLBACK"
         assert "regressed" in d.reason
 
-        # learn 不记录（ROLLBACK 不进经验库）
-        assert learn(
+        # M4: learn 记录明显恶化 ROLLBACK 的负面知识（rolled_back=true）
+        rec = learn(
             candidate=Candidate(
                 experiment_id="EXP-0043", goal_id="GOAL-ILT-001", type="LOSS_CHANGE",
                 risk_level="L2", changes={"loss.weight": 0.1}, description="loss 改动",
@@ -188,15 +195,17 @@ class TestRollbackPipeline:
             ),
             result=result.metrics, baseline=BASELINE, decision=d, goal=goal, registry=reg,
             experience_file=tmp_framework / "memory" / "experience.jsonl",
-        ) is None
+        )
+        assert rec is not None
+        assert rec["rolled_back"] is True
+        assert rec["outcome"] == "negative"
 
-        # RollbackExecutor 撤销 dev/KAUNetILT.py 到 baseline
+        # RollbackDispatcher 调度撤销 dev/KAUNetILT.py 到 baseline（from_state 从 active_run 推断）
         sm = StateManager(tmp_framework / "state")
-        ex = RollbackExecutor(tmp_framework, domain_repo_root=tmp_domain)
-        report = ex.execute(
-            experiment_id="EXP-0043", reason=d.reason, mode="inplace",
+        sm.transition("RUN_TRAINING", "RUN_EVALUATION", {"experiment_id": "EXP-0043"})
+        report = RollbackDispatcher(tmp_framework, domain_repo_root=tmp_domain).dispatch_rollback(
+            experiment_id="EXP-0043", reason=d.reason, source="decision_engine",
             changed_files=["dev/KAUNetILT.py"], registry=reg, state_manager=sm,
-            from_state="RUN_EVALUATION",
         )
         assert report["status"] == "ROLLED_BACK"
         reverted = target.read_text(encoding="utf-8")
@@ -206,3 +215,60 @@ class TestRollbackPipeline:
         # registry + 状态机收尾
         assert reg.decision_history("EXP-0043")[-1]["decision"] == "ROLLBACK"
         assert sm.restore()["state"] == "IDLE"
+
+
+class TestWorktreePipeline:
+    """worktree 隔离管线（Spec §10）：回归→rollback 丢弃；keep→merge 回 main。"""
+
+    def test_worktree_regression_rollback(self, tmp_framework, tmp_domain):
+        from tests.loop_harness import BASELINE as LB
+        from tests.loop_harness import RoundDriver
+
+        git(tmp_domain, "init", "-q", "-b", "main")
+        git(tmp_domain, "config", "user.email", "t@t")
+        git(tmp_domain, "config", "user.name", "t")
+        git(tmp_domain, "add", ".")
+        git(tmp_domain, "commit", "-q", "-m", "baseline")
+        plan = ExperimentPlan(
+            experiment_id="EXP-0043", goal_id="GOAL-ILT-001", type="HYPERPARAMETER_SEARCH",
+            risk_level="L1", changes={"lr": 0.9}, changed_files=["dev/KAUNetILT.py"],
+            hypothesis="lr 改动",
+        )
+        driver = RoundDriver(tmp_framework, tmp_domain)
+        out = driver.run_one_round(plan=plan,
+                                   scripted_metrics={"EPE": 11.5, "L2": 42364.0, "PVB": 44715.0},
+                                   baseline=LB, best=None, worktree=True)
+        assert out.decision.decision == "ROLLBACK"
+        # worktree 已物理删除 + 分支删除 + main 未触碰
+        assert not any("EXP-0043" in w["worktree_path"] for w in driver.wtm.list())
+        assert driver.sm.restore()["state"] == "IDLE"
+        assert "loop-change" not in (tmp_domain / "dev" / "KAUNetILT.py").read_text(encoding="utf-8")
+
+    def test_worktree_keep_best_merges_to_main(self, tmp_framework, tmp_domain):
+        from tests.loop_harness import BASELINE as LB
+        from tests.loop_harness import RoundDriver
+
+        git(tmp_domain, "init", "-q", "-b", "main")
+        git(tmp_domain, "config", "user.email", "t@t")
+        git(tmp_domain, "config", "user.name", "t")
+        git(tmp_domain, "add", ".")
+        git(tmp_domain, "commit", "-q", "-m", "baseline")
+        plan = ExperimentPlan(
+            experiment_id="EXP-0044", goal_id="GOAL-ILT-001", type="HYPERPARAMETER_SEARCH",
+            risk_level="L1", changes={"lr": 0.001}, changed_files=["dev/KAUNetILT.py"],
+            hypothesis="lr 改动",
+        )
+        driver = RoundDriver(tmp_framework, tmp_domain)
+        out = driver.run_one_round(plan=plan,
+                                   scripted_metrics={"EPE": 9.8, "L2": 42364.0, "PVB": 44715.0},
+                                   baseline=LB, best=None, worktree=True)
+        assert out.decision.decision == "KEEP_AS_BEST"
+        # worktree 已删 + 分支已删 + 实验改动合并进 main
+        assert not any("EXP-0044" in w["worktree_path"] for w in driver.wtm.list())
+        assert driver.sm.restore()["state"] == "NEXT_LOOP"
+        main_src = (tmp_domain / "dev" / "KAUNetILT.py").read_text(encoding="utf-8")
+        assert "loop-change" in main_src
+        # registry 记录 commit 指向实验提交，且该提交已在 main 历史中
+        rec = driver.reg.get_experiment("EXP-0044")
+        assert rec["commit"]
+        assert rec["commit"] in git_out(tmp_domain, "log", "--format=%H")

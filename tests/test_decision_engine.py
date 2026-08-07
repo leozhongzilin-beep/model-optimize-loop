@@ -226,6 +226,26 @@ class TestFalsification:
         assert d.hypothesis_outcome == "FALSIFIED"
         assert d.decision == "REJECT"
 
+    def test_falsified_with_clear_primary_regression_rolls_back(self):
+        # M4 决策修正：证伪 + 主指标明显恶化（EPE 5.6->5.8 = -3.6% ≤ -min 2%）
+        # → ROLLBACK（撤销改动），不再被证伪 REJECT 短路。
+        d = call(
+            {"EPE": 5.8, "L2": 9900.0, "PVB": 200.0},
+            hypothesis_rules=self.RULES,
+        )
+        assert d.hypothesis_outcome == "FALSIFIED"
+        assert d.decision == "ROLLBACK"
+        assert "regressed" in d.reason
+
+    def test_falsified_with_flat_primary_rejects(self):
+        # 证伪但主指标持平（0% 变化，未明显恶化）→ REJECT（无收益但无害，不撤销）
+        d = call(
+            {"EPE": 5.6, "L2": 9900.0, "PVB": 200.0},
+            hypothesis_rules=self.RULES,
+        )
+        assert d.hypothesis_outcome == "FALSIFIED"
+        assert d.decision == "REJECT"
+
     def test_falsified_but_metrics_improved_requests_human(self):
         # EPE 改善 6%, PVB 退化 8%: policy 接受(trade_rule1) 但假设被证伪 → 人工
         d = call(

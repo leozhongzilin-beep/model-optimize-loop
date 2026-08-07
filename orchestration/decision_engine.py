@@ -322,16 +322,8 @@ def evaluate(
 
     # 5) 判定
     if not accepted:
-        if outcome == "FALSIFIED":
-            return Decision(
-                experiment_id=experiment_id,
-                decision="REJECT",
-                reason="hypothesis_falsified",
-                evidence=evidence,
-                hypothesis_outcome="FALSIFIED",
-                created_at=utcnow_iso(),
-            )
-        # 主指标明确恶化（相对变化 ≤ -min_improvement）且无 trade_rule 豁免 → 回滚
+        # M4 决策修正：主指标明显恶化（相对变化 ≤ -min_improvement）且无 trade_rule 豁免
+        # → ROLLBACK，先于证伪 REJECT 判定（证伪 + 恶化也应回滚，不再被 REJECT 短路）。
         if prim_chg < -primary.min_improvement:
             return Decision(
                 experiment_id=experiment_id,
@@ -339,6 +331,15 @@ def evaluate(
                 reason="primary_regressed_rollback",
                 evidence=evidence,
                 hypothesis_outcome=outcome,
+                created_at=utcnow_iso(),
+            )
+        if outcome == "FALSIFIED":
+            return Decision(
+                experiment_id=experiment_id,
+                decision="REJECT",
+                reason="hypothesis_falsified",
+                evidence=evidence,
+                hypothesis_outcome="FALSIFIED",
                 created_at=utcnow_iso(),
             )
         return Decision(

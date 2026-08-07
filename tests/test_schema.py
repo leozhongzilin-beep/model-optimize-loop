@@ -6,7 +6,6 @@ from pydantic import ValidationError
 from orchestration.schema import (
     Candidate,
     FalsificationRule,
-    HypothesisBlock,
     ResearchGoal,
     SecondaryMetricDef,
     dump,

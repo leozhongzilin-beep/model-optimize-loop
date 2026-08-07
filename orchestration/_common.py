@@ -42,6 +42,27 @@ def write_json(path: str | Path, data: dict) -> None:
         json.dump(data, f, ensure_ascii=False, indent=2)
 
 
+def write_text_atomic(path: str | Path, text: str) -> None:
+    """原子写文本：同目录临时文件 + os.replace，进程崩溃不损坏既有文件。
+
+    追加式数据（JSONL/队列）的 read-modify-write 必须先落临时文件再替换，
+    避免 `open("w")` 先截断、写一半崩溃导致历史全丢（watchdog 重启路径是真实并发 actor）。
+    """
+    import os
+    import tempfile
+
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=p.stem + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        os.replace(tmp, p)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
 # --------------------------------------------------------------------------- #
 # glob 匹配（segment-aware: * 不跨 /, ** 跨 /）
 # --------------------------------------------------------------------------- #
@@ -133,18 +154,39 @@ def git_optional(repo: str | Path, *args: str) -> str | None:
         return None
 
 
+def _git_raw(repo: str | Path, *args: str) -> tuple[int, str]:
+    """git 命令返回 (returncode, stdout) —— 不经 .strip()，保留原始字节语义。
+
+    git()/git_optional() 对 stdout 做 .strip()，会剥掉首行前导空格（如 porcelain
+    首行 `' M dev/..'` → `'M dev/..'`），固定列切片解析时把路径首字符吃掉。
+    需要列对齐解析的调用方必须走这里拿原始输出。
+    """
+    r = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    return r.returncode, r.stdout
+
+
 def changed_files(repo: str | Path, base: str = "HEAD") -> list[str]:
-    """相对 repo 的已改动文件列表（working tree + staged）。"""
-    out = git_optional(repo, "status", "--porcelain")
-    if out is None:
+    """相对 repo 的已改动文件列表（working tree + staged）。
+
+    用 `git status --porcelain -z`（NUL 分隔）解析：每条记录 `XY <path>`，
+    X=index 列、Y=worktree 列；未跟踪 `??`；忽略 `!!`。rename 的第二条记录
+    （原路径，无状态码）与空记录跳过。返回的路径不做 strip（保路径完整）。
+    """
+    code, out = _git_raw(repo, "status", "--porcelain", "-z")
+    if code != 0:
         return []
-    files = []
-    for line in out.splitlines():
-        if not line.strip():
-            continue
-        parts = line[:3].strip().split()
-        if len(parts) >= 1 and parts[0] in {"??", "A", "M", "D", "R", "C", "AM", "MM"}:
-            files.append(line[3:].strip())
+    files: list[str] = []
+    for rec in out.split("\x00"):
+        if len(rec) < 4 or rec[2] != " ":
+            continue  # 空记录 / rename 原路径记录
+        x, y = rec[0], rec[1]
+        if x == "!" and y == "!":
+            continue  # 忽略文件不进 changed_files
+        if x != " " or y != " ":
+            files.append(rec[3:])
     return files
 
 

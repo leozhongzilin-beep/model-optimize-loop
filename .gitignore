@@ -9,6 +9,7 @@ __pycache__/
 state/research_goal.json
 state/research_state.json
 state/active_run.json
+state/worktree_state.json
 state/context_bundle.md
 registry/experiments.db
 registry/events.jsonl

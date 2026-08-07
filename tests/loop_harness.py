@@ -9,19 +9,22 @@ Diagnose/Plan/Hypothesis）由测试提供 plan 作替身。训练全部由假�
 from __future__ import annotations
 
 import hashlib
-import pytest
 from dataclasses import dataclass
 from pathlib import Path
 
+import pytest
+
 from domain_adapters.ai_ilt.metric_parser import parse_stdout
 from orchestration.approval_gate import ApprovalGate
+from orchestration.change_report import ChangeReport
 from orchestration.context_builder import ContextBuilder
 from orchestration.decision_engine import evaluate, evaluate_stop
 from orchestration.learn import learn
 from orchestration.policy_engine import PolicyEngine
 from orchestration.preflight import Preflight
 from orchestration.registry import Registry
-from orchestration.rollback import RollbackExecutor
+from orchestration.report_channel import ReportChannel
+from orchestration.rollback_dispatcher import RollbackDispatcher
 from orchestration.runner import Runner
 from orchestration.schema import (
     Candidate,
@@ -34,6 +37,7 @@ from orchestration.schema import (
     RunSpec,
 )
 from orchestration.state_manager import StateManager
+from orchestration.worktree import WorktreeManager
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -53,6 +57,14 @@ FRONT_PATH = [
     ("APPLY_CHANGES", "PREFLIGHT_REVIEW"),
     ("PREFLIGHT_REVIEW", "RUN_TRAINING"),
 ]
+
+# worktree 模式前段：止于 PREFLIGHT_REVIEW；其后 COMMIT_CHANGE → RUN_TRAINING
+# 由 run_one_round 显式驱动（先 transition PREFLIGHT_REVIEW→COMMIT_CHANGE 携带 worktree
+# 元数据，再 commit_change，再 transition COMMIT_CHANGE→RUN_TRAINING，Spec §10.2）。
+FRONT_PATH_WORKTREE = FRONT_PATH[:-1]
+
+# KEEP 类决策：worktree 收尾合并回 main
+KEEP_DECISIONS = {"KEEP_AS_BEST", "KEEP_AS_CANDIDATE"}
 
 # 状态机后段：决策收尾 → NEXT_LOOP
 BACK_PATH = [
@@ -130,12 +142,41 @@ class RoundDriver:
         self.reg = Registry(self.root / "registry")
         self.cb = ContextBuilder(self.root, domain_repo_root=self.domain)
         self.pf = Preflight(self.root, domain_repo_root=self.domain)
+        self.wtm: WorktreeManager | None = None
         self.exp_file = self.root / "memory" / "experience.jsonl"
+        # M3: 修改报告 + 报告通道（框架根，追加式；assert_framework_untouched 只盯真实框架目录）
+        self.change_report = ChangeReport(self.root)
+        self.report_chan = ReportChannel(self.root)
 
     # ------------------------------------------------------------------ #
 
-    def _enter_run_training(self, experiment_id: str) -> None:
-        """从当前状态走到 RUN_TRAINING（首轮 IDLE 或上轮 NEXT_LOOP → 前段路径）。"""
+    def _get_wtm(self) -> WorktreeManager:
+        if self.wtm is None:
+            self.wtm = WorktreeManager(self.root, domain_repo_root=self.domain)
+        return self.wtm
+
+    def _apply_plan_changes(self, worktree: Path, plan: ExperimentPlan) -> None:
+        """把 plan.changes 模拟应用到 worktree 内声明的 changed_files（追加标记行）。
+
+        测试侧替身：真实 agent 会对文件做实际编辑；这里在声明文件后追加
+        `# loop-change: {changes}` 标记，使 commit_change 有真实 diff 可提交。
+        未跟踪产物（checkpoint/log）不在此列 —— 只动 changed_files。
+        """
+        import json as _json
+
+        marker = f"# loop-change: {_json.dumps(plan.changes, ensure_ascii=False, sort_keys=True)}\n"
+        for f in plan.changed_files:
+            p = worktree / f
+            if p.exists() and p.is_file():
+                with p.open("a", encoding="utf-8") as fh:
+                    fh.write(marker)
+
+    def _enter_run_training(self, experiment_id: str, *, worktree: bool = False) -> None:
+        """从当前状态走到本轮训练前站（首轮 IDLE 或上轮 NEXT_LOOP → 前段路径）。
+
+        worktree=True 止于 PREFLIGHT_REVIEW；inplace 走到底 RUN_TRAINING。
+        worktree 的 COMMIT_CHANGE 转换由 run_one_round 显式驱动（携带 git 元数据）。
+        """
         run = self.sm.restore()
         cur = run["state"] if run else "IDLE"
         if cur == "IDLE":
@@ -144,7 +185,8 @@ class RoundDriver:
             self.sm.transition("NEXT_LOOP", "LOAD_CONTEXT", {"experiment_id": experiment_id})
         else:
             raise AssertionError(f"无法从 {cur} 进入新一轮")
-        for f, t in FRONT_PATH:
+        path = FRONT_PATH_WORKTREE if worktree else FRONT_PATH
+        for f, t in path:
             self.sm.transition(f, t, {"experiment_id": experiment_id})
 
     def _rebuild_bundle(self, state: ResearchState) -> str:
@@ -161,21 +203,58 @@ class RoundDriver:
         baseline: dict[str, float],
         best: dict[str, float] | None = None,
         seed: int = 2026,
+        worktree: bool = False,
     ) -> RoundOutcome:
         # 1. 审批门（L1/HYPERPARAMETER_SEARCH 免审）
         assert ApprovalGate(self.root).check(plan) == "approved"
         # 2. envelope 生效（metric_policy 含主指标）
         env = PolicyEngine(self.root).load(self.goal, risk_level=plan.risk_level)
         assert env.metric_policy["primary"]["name"] == self.goal.primary_metric.name
-        # 3. preflight（dev/** 允许写 → 通过）
-        report = self.pf.run(plan, changed_files=plan.changed_files, config={"seed": seed})
+        # 3. worktree 隔离（Spec §10.2）：建分支+worktree → 应用改动 → 对 worktree 做 preflight
+        workspace = self.domain
+        wtm = None
+        wt = None
+        preflight = self.pf
+        if worktree:
+            wtm = self._get_wtm()
+            meta = wtm.create(plan.experiment_id)
+            wt = Path(meta["worktree_path"])
+            self._apply_plan_changes(wt, plan)
+            workspace = wt
+            preflight = Preflight(self.root, domain_repo_root=wt)
+        # 4. preflight（dev/** 允许写 → 通过）
+        report = preflight.run(plan, changed_files=plan.changed_files, config={"seed": seed})
         assert report["approved_to_run"] is True, report
-        # 4. 状态机前段 → RUN_TRAINING
-        self._enter_run_training(plan.experiment_id)
-        # 5. runner：真实 subprocess 跑假训练脚本，打印脚本化指标
+        # 5. 状态机前段 → PREFLIGHT_REVIEW（worktree）/ RUN_TRAINING（inplace）
+        self._enter_run_training(plan.experiment_id, worktree=worktree)
+        # 6. worktree 模式：PREFLIGHT_REVIEW → COMMIT_CHANGE（携带 git 元数据）
+        #    → commit_change（Spec §10.3 消息）→ RUN_TRAINING
+        if worktree:
+            m = wtm.meta(plan.experiment_id)
+            self.sm.transition("PREFLIGHT_REVIEW", "COMMIT_CHANGE", {
+                "experiment_id": plan.experiment_id,
+                "workspace": m.get("worktree_path"),
+                "branch": m.get("branch"),
+                "parent_commit": m.get("parent_commit"),
+                "worktree_path": m.get("worktree_path"),
+            })
+            wtm.commit_change(
+                plan.experiment_id, plan.changed_files, plan=plan,
+                goal=plan.goal_id, hypothesis=plan.hypothesis or "", parent=plan.parent_run_id,
+            )
+            self.sm.transition("COMMIT_CHANGE", "RUN_TRAINING", {"experiment_id": plan.experiment_id})
+        # 6b. M3 修改报告：改动落盘后追加 PENDING_RESULT 条目（原因/预期/改动点）
+        self.change_report.record_commit(
+            experiment_id=plan.experiment_id, change_type=plan.type,
+            reason=plan.hypothesis or plan.type, expected_outcome={},
+            changed_files=plan.changed_files, changes=plan.changes,
+            hypothesis=plan.hypothesis, parent_run_id=plan.parent_run_id,
+        )
+        # 7. runner：真实 subprocess 跑假训练脚本，打印脚本化指标（脚本写入本轮 workspace）
+        write_fake_train(workspace)
         spec = RunSpec(
             experiment_id=plan.experiment_id,
-            workspace=str(self.domain),
+            workspace=str(workspace),
             entrypoint="dev/train_fake.py",
             command_args=[
                 "--epe", str(scripted_metrics["EPE"]),
@@ -189,16 +268,26 @@ class RoundDriver:
         assert result.status == "COMPLETED", result.status
         for k, v in scripted_metrics.items():
             assert result.metrics.get(k) == v, f"{k}: {result.metrics.get(k)} != {v}"
-        # 6. 状态机 RUN_TRAINING → RUN_EVALUATION
+        # 8. 状态机 RUN_TRAINING → RUN_EVALUATION
         self.sm.transition("RUN_TRAINING", "RUN_EVALUATION", {"experiment_id": plan.experiment_id})
-        # 7. registry 记账
+        # 9. registry 记账（worktree 模式记录 branch/commit/workspace + config["git"]）
+        git_config: dict = {}
+        if worktree and wtm:
+            m = wtm.meta(plan.experiment_id)
+            git_config = {
+                "branch": m.get("branch"), "commit": m.get("commit"),
+                "worktree": m.get("worktree_path"), "parent_commit": m.get("parent_commit"),
+            }
         self.reg.insert_experiment(ExperimentRecord(
             experiment_id=plan.experiment_id, parent_id=plan.parent_run_id,
             goal_id=plan.goal_id, type=plan.type, status=result.status, seed=seed, single_seed=True,
+            branch=git_config.get("branch"), commit=git_config.get("commit"),
+            workspace=git_config.get("worktree") if worktree else str(workspace),
+            config={"git": git_config} if git_config else {},
         ))
         self.reg.insert_metrics(plan.experiment_id, result.metrics)
         self.reg.insert_resource_usage(plan.experiment_id, runtime_s=result.duration_s)
-        # 8. 决策
+        # 10. 决策
         decision = evaluate(
             result=result.metrics, baseline=baseline, goal=self.goal,
             experiment_id=plan.experiment_id, best=best,
@@ -207,7 +296,20 @@ class RoundDriver:
         )
         self.reg.insert_decision(plan.experiment_id, decision.decision, decision.reason,
                                  decision.evidence, hypothesis_outcome=decision.hypothesis_outcome)
-        # 9. learn（REJECT/ROLLBACK 由 learn 内部过滤，不记录）
+        # 10b. M3 报告回填：决策后更新最新一条 PENDING → RESULT_BACKFILLED + 主指标 delta
+        self.change_report.backfill_result(
+            experiment_id=plan.experiment_id, decision=decision,
+            result=result.metrics, baseline=baseline, goal=self.goal,
+        )
+        self.change_report.write_markdown()  # 人类可读视图保持最新（随时可查看）
+        # 10c. M3 报告通道：高风险结论入待通知队列（会话唤醒 drain；低风险打印会话输出即可）
+        if ReportChannel.risk_level(decision.decision) == "high":
+            self.report_chan.enqueue(
+                level="high", title=f"{decision.decision}: {plan.experiment_id}",
+                detail=decision.reason, experiment_id=plan.experiment_id,
+                source="decision_engine",
+            )
+        # 11. learn（REJECT/ROLLBACK 由 learn 内部过滤，不记录）
         learn(
             candidate=Candidate(
                 experiment_id=plan.experiment_id, parent_run_id=plan.parent_run_id,
@@ -217,10 +319,10 @@ class RoundDriver:
             result=result.metrics, baseline=baseline, decision=decision, goal=self.goal,
             registry=self.reg, experience_file=self.exp_file,
         )
-        # 10. UPDATE_STATE（协议 18 步）
+        # 12. UPDATE_STATE（协议 18 步）
         state = self.sm.apply_decision(decision, result.metrics, self.goal,
                                        duration_s=result.duration_s, single_seed=True)
-        # 11. 循环级终止判定
+        # 13. 循环级终止判定
         stop = evaluate_stop(
             goal=self.goal, result=result.metrics,
             iterations_used=state.iterations_used,
@@ -228,22 +330,46 @@ class RoundDriver:
             no_improvement_rounds=state.no_improvement_rounds,
         )
         if stop is not None:
+            # M3 报告通道：STOP_*（预算耗尽/目标达成）是需用户注意的高风险结论
+            self.report_chan.enqueue(
+                level="high", title=f"{stop}: {plan.experiment_id}",
+                detail=decision.reason, experiment_id=plan.experiment_id,
+                source="decision_engine",
+            )
             return RoundOutcome(plan=plan, result=result, metrics=result.metrics,
                                 decision=decision, state=state,
                                 bundle=self._rebuild_bundle(state), stop=stop)
-        # 12. ROLLBACK 分支（RollbackExecutor 自管状态机 → IDLE）
+        # 14. ROLLBACK 分支（RollbackDispatcher 统一调度 → 撤销+记账+状态机收尾+teardown → IDLE）
         if decision.decision == "ROLLBACK":
-            rpt = RollbackExecutor(self.root, domain_repo_root=self.domain).execute(
-                experiment_id=plan.experiment_id, reason=decision.reason, mode="inplace",
-                changed_files=plan.changed_files, registry=self.reg, state_manager=self.sm,
-                from_state="RUN_EVALUATION",
+            rpt = RollbackDispatcher(self.root, domain_repo_root=self.domain).dispatch_rollback(
+                experiment_id=plan.experiment_id, reason=decision.reason, source="decision_engine",
+                changed_files=plan.changed_files,
+                registry=self.reg, state_manager=self.sm, worktree_manager=self._get_wtm(),
             )
-            assert rpt["status"] == "ROLLED_BACK", rpt
             state = self.sm.load_state()
+            # MVP 2: 回滚耗尽 → 暂停 loop 转人工（不再 assert 崩溃，调度层已升级 ROLLBACK_EXHAUSTED）
+            if rpt["status"] == "ROLLBACK_EXHAUSTED":
+                return RoundOutcome(plan=plan, result=result, metrics=result.metrics,
+                                    decision=decision, state=state,
+                                    bundle=self._rebuild_bundle(state), stop="ROLLBACK_EXHAUSTED")
+            assert rpt["status"] in ("ROLLED_BACK", "NOOP"), rpt
             return RoundOutcome(plan=plan, result=result, metrics=result.metrics,
                                 decision=decision, state=state,
                                 bundle=self._rebuild_bundle(state))
-        # 13. 后段机械路径 → NEXT_LOOP
+        # 15. REJECT 收尾：worktree 丢弃 / in-place 还原 changed_files（工作树无残留，MVP 4）
+        if decision.decision == "REJECT":
+            if worktree and wtm:
+                wtm.rollback(plan.experiment_id)
+            else:
+                RollbackDispatcher(self.root, domain_repo_root=self.domain).revert_inplace_reject(
+                    experiment_id=plan.experiment_id, reason=decision.reason,
+                    changed_files=plan.changed_files, registry=self.reg,
+                )
+        # 15b. KEEP 收尾：worktree 合并回 main
+        if worktree and wtm and decision.decision in KEEP_DECISIONS:
+            rep = wtm.merge_back(plan.experiment_id, plan.changed_files)
+            assert rep["status"] == "MERGED", rep
+        # 16. 后段机械路径 → NEXT_LOOP
         for f, t in BACK_PATH:
             self.sm.transition(f, t, {"experiment_id": plan.experiment_id})
         assert self.sm.restore()["state"] == "NEXT_LOOP"

@@ -11,7 +11,6 @@ DATA_LOADING_ERROR / METRIC_PARSE_FAILURE / UNKNOWN_FAILURE。
 from __future__ import annotations
 
 import os
-import re
 import shutil
 import subprocess
 import time
@@ -171,14 +170,30 @@ class Runner:
         )
         return result
 
-    def launch_detached(self, spec: RunSpec, state_dir: str | None = None) -> int:
+    def launch_detached(
+        self,
+        spec: RunSpec,
+        state_dir: str | None = None,
+        changed_files: list[str] | None = None,
+        guard: bool = True,
+    ) -> int:
         """非阻塞启动训练并持久化重启 spec（供 watchdog 监控/重启）。
 
         - 与阻塞的 ``run()`` 不同：立即返回 pid，进程在后台运行。
         - 若给定 ``state_dir``（框架 state/ 目录），会调用 watchdog.record_launch
-          写入 restart_spec.json + active_run.json pid。
+          写入 restart_spec.json + active_run.json pid；``changed_files`` 一并持久化，
+          供 watchdog 在 RESTART_EXHAUSTED 时自动回滚实验改动（MVP 3）。
+        - 启动前守卫（2026-08-08）：Popen 之前先跑 launch_guard.pre_launch_guard，
+          清理 restart_spec/active_run 记录的上一轮遗留进程 + 报告 GPU 显存占用
+          （audit 由守卫记录），再启动新训练，避免 GPU 进程越积越多。``guard=False``
+          可禁用（测试/显式裸启动）。
         - 日志追加写入 spec.stdout_path / spec.stderr_path（默认 logs/<exp>.stdout.log）。
         """
+        if state_dir and guard:
+            # 延迟导入避免 circular import（launch_guard 依赖 watchdog，watchdog 依赖 runner）
+            from orchestration.launch_guard import pre_launch_guard
+
+            pre_launch_guard(state_dir, registry=self.registry)
         cmd = self.build_command(spec)
         # 日志路径相对 spec.workspace 解析（与 watchdog 一致），非父进程 cwd
         ws = Path(spec.workspace)
@@ -201,7 +216,7 @@ class Runner:
             # 延迟导入避免 circular import（watchdog 依赖 runner）
             from orchestration.watchdog import record_launch
 
-            record_launch(spec, proc.pid, state_dir)
+            record_launch(spec, proc.pid, state_dir, changed_files)
         return proc.pid
 
     # ------------------------------------------------------------------ #

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -129,3 +130,14 @@ def tmp_domain(tmp_path: Path) -> Path:
     (root / "config" / "lithosimple.txt").write_text("KernelNum 24\nTargetDensity 0.225\n", encoding="utf-8")
     (root / "dev" / "KAUNetILT.py").write_text("class KAUNetILT:\n    pass\n", encoding="utf-8")
     return root
+
+
+@pytest.fixture
+def git_tmp_domain(tmp_domain: Path) -> Path:
+    """带 baseline commit 的最小领域 git 仓库（lithobench 结构，默认分支 main）。"""
+    subprocess.run(["git", "-C", str(tmp_domain), "init", "-q", "-b", "main"], check=True)
+    subprocess.run(["git", "-C", str(tmp_domain), "config", "user.email", "t@t"], check=True)
+    subprocess.run(["git", "-C", str(tmp_domain), "config", "user.name", "t"], check=True)
+    subprocess.run(["git", "-C", str(tmp_domain), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(tmp_domain), "commit", "-q", "-m", "baseline"], check=True)
+    return tmp_domain

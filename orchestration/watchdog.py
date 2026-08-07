@@ -1,6 +1,6 @@
-"""M13: watchdog — 独立心跳守护 (PRD 扩展, 1h 调度触发, 低预算, 无 LLM)。
+"""M13: watchdog — 独立心跳守护 (PRD 扩展, 30min 调度触发, 低预算, 无 LLM)。
 
-调度器（Windows 任务计划 / cron）每小时触发一次 `python -m orchestration.watchdog`，
+调度器（Windows 任务计划 / cron）每 30 分钟触发一次 `python -m orchestration.watchdog`，
 每次执行不常驻，仅做一次健康检查：
 
 1. 读 `state/restart_spec.json`（不存在 → NO_ACTIVE_RUN, exit 0）。
@@ -13,7 +13,7 @@
 4. 不健康 → 定位原因 → 审计事件 → 重启风暴守卫（24h ≥3 次 → RESTART_EXHAUSTED）
    → kill 旧进程 → 用 restart_spec 重建命令重启 → 更新 active_run.json pid → 重置基线。
 
-CLI: python -m orchestration.watchdog [--framework-root .] [--interval-h 1] [--dry-run]
+CLI: python -m orchestration.watchdog [--framework-root .] [--interval-h 0.5] [--dry-run]
 """
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ RESTART_SPEC_NAME = "restart_spec.json"
 WATCHDOG_STATE_NAME = "watchdog_state.json"
 MAX_RESTARTS_WINDOW_H = 24.0
 MAX_RESTARTS = 3
+DEFAULT_INTERVAL_H = 0.5  # 默认停滞判定阈值/调度触发间隔 = 30min（2026-08-08 定案）
 
 # 健康检查状态
 NO_ACTIVE_RUN = "NO_ACTIVE_RUN"
@@ -123,8 +124,16 @@ def classify_cause(log_text: str) -> str:
 # --------------------------------------------------------------------------- #
 
 
-def record_launch(spec: RunSpec, pid: int, state_dir: str | Path) -> None:
-    """训练启动时持久化重启 spec + pid（watchdog 据此重建命令并重启）。"""
+def record_launch(
+    spec: RunSpec,
+    pid: int,
+    state_dir: str | Path,
+    changed_files: list[str] | None = None,
+) -> None:
+    """训练启动时持久化重启 spec + pid（watchdog 据此重建命令并重启）。
+
+    ``changed_files`` 一并持久化：RESTART_EXHAUSTED 时 watchdog 据此自动回滚实验改动（MVP 3）。
+    """
     d = Path(state_dir)
     d.mkdir(parents=True, exist_ok=True)
     spec_path = d / RESTART_SPEC_NAME
@@ -140,6 +149,7 @@ def record_launch(spec: RunSpec, pid: int, state_dir: str | Path) -> None:
         "started_at": utcnow_iso(),
         "restart_count": int(existing.get("restart_count", 0)),
         "last_restart_at": existing.get("last_restart_at"),
+        "changed_files": changed_files or [],
     })
     # 同步 active_run.json 的 pid（断点恢复可见）
     active = d / "active_run.json"
@@ -159,13 +169,16 @@ def record_launch(spec: RunSpec, pid: int, state_dir: str | Path) -> None:
 
 
 class Watchdog:
-    def __init__(self, framework_root: str | Path, interval_h: float = 1.0,
-                 dry_run: bool = False, registry: Registry | None = None):
+    def __init__(self, framework_root: str | Path, interval_h: float = DEFAULT_INTERVAL_H,
+                 dry_run: bool = False, registry: Registry | None = None,
+                 domain_repo_root: str | Path | None = None):
         self.root = Path(framework_root)
         self.state_dir = self.root / "state"
         self.interval_s = interval_h * 3600.0
         self.dry_run = dry_run
         self.registry = registry or Registry(self.root / "registry")
+        # MVP 3: RESTART_EXHAUSTED → 自动回滚的领域仓库（None 时由 RollbackDispatcher 按 policy 解析）
+        self.domain_repo_root = domain_repo_root
 
     # -- 状态读写 ---------------------------------------------------------- #
 
@@ -305,8 +318,11 @@ class Watchdog:
         if restart_count >= MAX_RESTARTS:
             if last_restart_at and (self._now_ts() - self._iso_to_ts(last_restart_at)) < MAX_RESTARTS_WINDOW_H * 3600:
                 self._audit(spec_d, "watchdog.restart_blocked", "RESTART_EXHAUSTED", reason)
+                # MVP 3: 不再悬空——自动回滚实验改动（失败只审计，不阻断 watchdog）
+                rollback = self._rollback_exhausted(spec, reason)
                 self._set_recovery_action("RESTART_EXHAUSTED")
                 return {"status": RESTART_EXHAUSTED, "reason": reason,
+                        "rollback": rollback,
                         "details": {**details, "restart_count": restart_count}}
 
         if old_pid:
@@ -328,6 +344,7 @@ class Watchdog:
             "started_at": spec.get("started_at"),
             "restart_count": restart_count + 1,
             "last_restart_at": utcnow_iso(),
+            "changed_files": spec.get("changed_files") or [],
         }
         write_json(self.state_dir / RESTART_SPEC_NAME, new_spec)
         self._set_active_pid(proc.pid)
@@ -375,6 +392,43 @@ class Watchdog:
             run["recovery_action"] = action
             write_json(active, run)
 
+    # -- MVP 3: RESTART_EXHAUSTED 自动回滚 ---------------------------------- #
+
+    def _rollback_exhausted(self, spec: dict, reason: str) -> dict:
+        """RESTART_EXHAUSTED → dispatch_rollback(source="watchdog") 自动回滚实验改动。
+
+        - 回滚/参数缺失等任何异常只审计不阻断（watchdog 绝不 crash）。
+        - ROLLED_BACK / NOOP（已回滚/已耗尽幂等）→ 清理 restart_spec，run 终结；
+          失败保留 restart_spec 供诊断，下次触发时按幂等守卫收敛。
+        """
+        spec_d = spec.get("run_spec", {})
+        try:
+            from orchestration.rollback_dispatcher import RollbackDispatcher
+
+            rpt = RollbackDispatcher(self.root, domain_repo_root=self.domain_repo_root).dispatch_rollback(
+                experiment_id=spec_d.get("experiment_id"),
+                reason=f"watchdog RESTART_EXHAUSTED: {reason}",
+                source="watchdog",
+                changed_files=spec.get("changed_files") or [],
+                max_retries=3, retry_delay_s=0.0,
+            )
+        except Exception as exc:  # 回滚失败/参数缺失不阻断 watchdog
+            self._audit(spec_d, "watchdog.rollback_error", "ROLLBACK_ERROR", f"{reason}: {exc}")
+            return {"status": "ROLLBACK_ERROR", "detail": str(exc)}
+        if rpt["status"] in ("ROLLED_BACK", "NOOP"):
+            self._clear_restart_spec()
+        else:
+            self._audit(spec_d, "watchdog.rollback_failed", rpt["status"], reason)
+        return rpt
+
+    def _clear_restart_spec(self) -> None:
+        """run 已终结：清空重启 spec + watchdog 基线（watchdog 不再重启/监控）。"""
+        for name in (RESTART_SPEC_NAME, WATCHDOG_STATE_NAME):
+            try:
+                (self.state_dir / name).unlink()
+            except FileNotFoundError:
+                pass
+
     # -- 主入口 ------------------------------------------------------------ #
 
     def run_once(self) -> dict:
@@ -416,9 +470,10 @@ def alive_has_new_output(base: dict, size: int, mtime: float) -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="model-optimize-loop 心跳 watchdog（1h 调度触发，低预算）")
+    parser = argparse.ArgumentParser(description="model-optimize-loop 心跳 watchdog（30min 调度触发，低预算）")
     parser.add_argument("--framework-root", default=".", help="框架根目录（默认当前目录）")
-    parser.add_argument("--interval-h", type=float, default=1.0, help="停滞判定阈值（小时）")
+    parser.add_argument("--interval-h", type=float, default=DEFAULT_INTERVAL_H,
+                        help="停滞判定阈值（小时，默认 0.5=30min）")
     parser.add_argument("--dry-run", action="store_true", help="只检查并打印，不杀进程不重启")
     args = parser.parse_args(argv)
 

@@ -10,7 +10,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from domain_adapters.ai_ilt.error_analyzer import (
     classify_mask,
     corner_count,
-    density,
     density_class,
     group_metrics,
     line_end_count,

@@ -29,6 +29,9 @@ Loop Engineering 框架：在明确目标、科研约束与资源预算下，Cla
 | `state/watchdog_state.json` | watchdog 日志推进基线（hang 检测，运行时生成） |
 | `registry/experiments.db` | 全部历史实验/指标/决策（SQLite） |
 | `registry/events.jsonl` | 追加式审计日志 |
+| `CHANGE_REPORT.jsonl` | 修改报告结构化源（append-only；每轮改动一条，决策后回填结果） |
+| `CHANGE_REPORT.md` | 修改报告人类可读视图（**唯一位置、随时可查看**；从 jsonl 渲染） |
+| `state/pending_notifications.json` | 报告通道待通知队列（会话唤醒 drain；高风险推通知，低风险打印） |
 
 ## 禁止直接修改的目录
 
@@ -46,15 +49,45 @@ Loop Engineering 框架：在明确目标、科研约束与资源预算下，Cla
 - `python -m orchestration.preflight --plan <plan.json>`（或经 Experiment Skill 调用）
 - Constitution manifest 校验：`python -m orchestration.preflight --check-manifest`
 
-## 心跳 Watchdog（1h 自动监控 + 异常重启）
+## 修改报告 + 报告通道（M3，PRD scope 7–10）
 
-低预算独立守护：由系统调度器每小时触发一次，读 `state/restart_spec.json` 检查训练进程健康，
+- **修改报告程序化生成**：每轮代码/配置改动在落盘后自动追加 `CHANGE_REPORT.jsonl` 一条
+  （为何改 / 预期结果 / 改动点），决策后自动回填结果（decision/reason/evidence/delta_rel）。
+  覆盖模型/训练代码与配置改动；循环中累计、追加式，不覆盖历史。人类可读视图 `CHANGE_REPORT.md`
+  为**唯一报告位置**，随时可查看（每次回填后自动重渲染）。
+- **报告通道（Option A）**：高风险结论入 `state/pending_notifications.json` 待通知队列；
+  agent 会话唤醒时 `python -m orchestration.report_channel --drain` 处理——高风险 `[HIGH]`
+  打印供转发桌面/手机通知，低风险 `[LOW]` 打印会话输出；打印即交付。无会话盲区接受
+  "下次会话呈现"兜底（未交付条目一直在队列）。分级：ROLLBACK / ROLLBACK_EXHAUSTED /
+  REQUEST_HUMAN_REVIEW / STOP_* → high，其余 → low。
+- **自动化规则**：loop 跑起来后，允许目录内的代码/配置修改免人工确认（approval_gate 已按
+  risk_level 分级自动放行 L0–L2）；L3+ 晋级自动派发独立只读审查（不停 loop），结论经报告通道告知。
+- **禁止**：直接改写 `CHANGE_REPORT.jsonl` / `pending_notifications.json`（程序化追加；交付/回填
+  走对应模块 API）。
+
+## 心跳 Watchdog（30min 自动监控 + 异常重启）
+
+> **训练启动规则（2026-08-08 定案）：长时间训练进程一律优先走 `Runner.launch_detached`（后台 + 持久化
+> restart_spec + watchdog 定时跟踪），**不得**使用阻塞式 `Runner.run` 前台等待**。`run()` 仅限秒级联调/冒烟。
+
+低预算独立守护：由系统调度器每 30 分钟触发一次，读 `state/restart_spec.json` 检查训练进程健康，
 异常（崩溃/OOM/NaN/hang/日志停滞）时定位原因并自动重启，全程记 `registry/events.jsonl` 审计。
 
 - 启动训练（会持久化重启 spec）：
   `Runner.launch_detached(spec, state_dir="state")`（非阻塞，返回 pid）
+
+### 启动前守卫（2026-08-08 定案）
+
+每次 `launch_detached` 在 Popen 之前自动执行 `launch_guard.pre_launch_guard`，防止 GPU 进程越积越多：
+
+- **清理遗留进程**：读 `state/restart_spec.json` + `state/active_run.json` 的 pid（合并去重），
+  若仍存活 → `kill_process_tree` + registry 审计（`role="launch_guard"`）；kill 失败 → `CLEANUP_FAILED`
+  警告（不阻断启动）。之后 `record_launch` 把 restart_spec 覆盖为新 pid，watchdog 跟踪新 run。
+- **GPU 显存检查**：`nvidia-smi memory.used` > 6144MB 且无已知活进程可清 → `GPU_WARN` 警告（不阻断）。
+- 裸启动（无 `state_dir`）或 `guard=False` 时天然跳过守卫。
 - 手动检查一次（dry-run 不杀进程不重启）：`python -m orchestration.watchdog --dry-run`
-- 注册每小时调度（Windows）：`powershell -ExecutionPolicy Bypass -File scripts/install_watchdog_schedule.ps1`
+- 注册每 30 分钟调度（Windows）：`powershell -ExecutionPolicy Bypass -File scripts/install_watchdog_schedule.ps1`
+  （默认 `IntervalMinutes=30`；等价 `schtasks /SC MINUTE /MO 30` / cron `*/30 * * * *`）
 - 重启风暴守卫：同一 run 24h 内重启 ≥3 次 → `RESTART_EXHAUSTED` 停止自动重启、转人工
 - ⚠️ Windows 存活探测必须走 `tasklist`，**不可用 `os.kill(pid, 0)`**（0==CTRL_C_EVENT 会误杀子进程）
 

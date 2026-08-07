@@ -1,8 +1,10 @@
 """M7: state_manager — 状态机 + research_state.json / active_run.json (PRD §4.3 M7, Spec §8)。
 
 状态机: IDLE→LOAD_CONTEXT→VALIDATE_GOAL→SELECT_BASELINE→FORM_HYPOTHESIS→CREATE_PLAN→
-CREATE_WORKSPACE→APPLY_CHANGES→PREFLIGHT_REVIEW→RUN_TRAINING→RUN_EVALUATION→ANALYZE_RESULTS→
-POST_RUN_REVIEW→DECIDE→WRITE_MEMORY→UPDATE_STATE→IDLE/NEXT_LOOP。
+CREATE_WORKSPACE→APPLY_CHANGES→PREFLIGHT_REVIEW→[COMMIT_CHANGE]→RUN_TRAINING→RUN_EVALUATION→
+ANALYZE_RESULTS→POST_RUN_REVIEW→DECIDE→WRITE_MEMORY→UPDATE_STATE→IDLE/NEXT_LOOP。
+worktree 实验在 PREFLIGHT_REVIEW 与 RUN_TRAINING 之间插入 COMMIT_CHANGE（Spec §10.2：
+Apply→Preflight→Commit→Train）；in-place（配置级）实验保持 PREFLIGHT_REVIEW→RUN_TRAINING。
 非法转换拒绝。系统重启后按 active_run.json 恢复。
 """
 
@@ -16,7 +18,7 @@ from orchestration.schema import BestRun, Decision, ResearchGoal, ResearchState,
 
 ALL_STATES = [
     "IDLE", "LOAD_CONTEXT", "VALIDATE_GOAL", "SELECT_BASELINE", "FORM_HYPOTHESIS",
-    "CREATE_PLAN", "CREATE_WORKSPACE", "APPLY_CHANGES", "PREFLIGHT_REVIEW",
+    "CREATE_PLAN", "CREATE_WORKSPACE", "APPLY_CHANGES", "PREFLIGHT_REVIEW", "COMMIT_CHANGE",
     "RUN_TRAINING", "DIAGNOSE_FAILURE", "RUN_EVALUATION", "ANALYZE_RESULTS",
     "POST_RUN_REVIEW", "DECIDE", "WRITE_MEMORY", "UPDATE_STATE", "ROLLBACK", "NEXT_LOOP",
 ]
@@ -30,7 +32,8 @@ _TRANSITIONS: dict[str, list[str]] = {
     "CREATE_PLAN": ["CREATE_WORKSPACE", "IDLE"],
     "CREATE_WORKSPACE": ["APPLY_CHANGES", "ROLLBACK"],
     "APPLY_CHANGES": ["PREFLIGHT_REVIEW", "ROLLBACK"],
-    "PREFLIGHT_REVIEW": ["RUN_TRAINING", "CREATE_PLAN", "ROLLBACK"],
+    "PREFLIGHT_REVIEW": ["RUN_TRAINING", "CREATE_PLAN", "ROLLBACK", "COMMIT_CHANGE"],
+    "COMMIT_CHANGE": ["RUN_TRAINING", "ROLLBACK"],
     "RUN_TRAINING": ["RUN_EVALUATION", "DIAGNOSE_FAILURE", "ROLLBACK"],
     "DIAGNOSE_FAILURE": ["APPLY_CHANGES", "DECIDE", "ROLLBACK"],
     "RUN_EVALUATION": ["ANALYZE_RESULTS", "ROLLBACK"],
@@ -150,6 +153,8 @@ class StateManager:
             "previous_state": from_state,
             "workspace": context.get("workspace"),
             "branch": context.get("branch"),
+            "parent_commit": context.get("parent_commit"),
+            "worktree_path": context.get("worktree_path"),
             "pid": context.get("pid"),
             "started_at": context.get("started_at") or utcnow_iso(),
             "last_heartbeat": utcnow_iso(),
@@ -171,6 +176,14 @@ class StateManager:
         if run is None:
             return
         run["last_heartbeat"] = utcnow_iso()
+        write_json(self.active_run_file, run)
+
+    def set_recovery_action(self, action: str) -> None:
+        """写入 active_run.json 的 recovery_action（回滚耗尽 → 转人工信号）。无 active_run 则跳过。"""
+        run = self.restore()
+        if run is None:
+            return
+        run["recovery_action"] = action
         write_json(self.active_run_file, run)
 
     def clear_active_run(self) -> None:

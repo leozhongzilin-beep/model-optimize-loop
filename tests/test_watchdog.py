@@ -5,24 +5,25 @@
 
 import json
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from orchestration.registry import Registry
 from orchestration.runner import Runner
-from orchestration.schema import RunSpec
+from orchestration.schema import ExperimentRecord, RunSpec
+from orchestration.state_manager import StateManager
 from orchestration.watchdog import (
-    Watchdog,
-    classify_cause,
-    is_process_alive,
-    record_launch,
     CRASHED,
     HEALTHY,
-    HUNG,
     NAN,
     NO_ACTIVE_RUN,
     OOM,
     RESTART_EXHAUSTED,
+    Watchdog,
+    classify_cause,
+    is_process_alive,
+    record_launch,
 )
-from orchestration.registry import Registry
 
 
 def write_script(tmp_path, name, body):
@@ -53,10 +54,11 @@ def make_state_dir(tmp_path) -> Path:
     return d
 
 
-def watchdog(tmp_path, interval_h=0.0, dry_run=False) -> Watchdog:
+def watchdog(tmp_path, interval_h=0.0, dry_run=False, domain_repo_root=None) -> Watchdog:
     make_state_dir(tmp_path)
     return Watchdog(tmp_path, interval_h=interval_h, dry_run=dry_run,
-                    registry=Registry(tmp_path / "registry"))
+                    registry=Registry(tmp_path / "registry"),
+                    domain_repo_root=domain_repo_root)
 
 
 class TestClassifyCause:
@@ -188,6 +190,20 @@ class TestDryRun:
         assert restart["restart_count"] == 0
 
 
+class TestDefaultInterval:
+    """默认停滞判定间隔 = 30min（2026-08-08 定案：定时监控 1h → 30min）。"""
+
+    def test_watchdog_default_interval_is_30_minutes(self, tmp_path):
+        make_state_dir(tmp_path)
+        wd = Watchdog(tmp_path)  # 不显式传 interval_h → 用默认
+        assert wd.interval_s == 1800.0
+
+    def test_cli_default_interval_is_half_hour(self):
+        # CLI --interval-h 默认 0.5h（与类默认一致，避免漂移）
+        from orchestration.watchdog import DEFAULT_INTERVAL_H
+        assert DEFAULT_INTERVAL_H == 0.5
+
+
 class TestRestartStorm:
     def test_storm_guard_blocks(self, tmp_path):
         write_script(tmp_path, "train.py", "import sys; sys.exit(3)")
@@ -197,13 +213,69 @@ class TestRestartStorm:
         time.sleep(1.0)
 
         # 直接伪造 restart_count=3 + 最近重启时间 → 触发风暴守卫
+        # （last_restart_at 必须相对当前时间，守卫是 24h 滚动窗口；绝对日期会随日期流逝过期）
         spec_path = d / "restart_spec.json"
         data = json.loads(spec_path.read_text(encoding="utf-8"))
         data["restart_count"] = 3
-        data["last_restart_at"] = "2026-08-05T00:00:00+00:00"
+        data["last_restart_at"] = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
         spec_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
         report = watchdog(tmp_path, interval_h=0.0).run_once()
         assert report["status"] == RESTART_EXHAUSTED
+        active = json.loads((d / "active_run.json").read_text(encoding="utf-8"))
+        assert active["recovery_action"] == "RESTART_EXHAUSTED"
+
+
+class TestRestartExhaustedRollback:
+    """Milestone 2 MVP 3: RESTART_EXHAUSTED → 不再悬空，自动回滚实验改动（source=watchdog）。
+
+    真实 git 域 + 未提交改动 + 崩溃 + 重启风暴 → watchdog 触发 dispatch_rollback：
+    git 还原 + registry ROLLED_BACK + restart_spec 清理 + recovery_action 保持 RESTART_EXHAUSTED。
+    """
+
+    def test_exhausted_triggers_rollback_inplace(self, tmp_path, git_tmp_domain):
+        reg = Registry(tmp_path / "registry")
+        reg.insert_experiment(ExperimentRecord(
+            experiment_id="EXP-WD-RO", goal_id="GOAL-ILT-001",
+            type="LOSS_CHANGE", status="RUNNING",
+        ))
+        # active_run 处于 RUN_TRAINING（ROLLBACK 合法源）
+        d = tmp_path / "state"
+        sm = StateManager(d)
+        sm.transition("PREFLIGHT_REVIEW", "RUN_TRAINING", {"experiment_id": "EXP-WD-RO"})
+
+        # 在 git 域制造未提交改动（应被回滚到 baseline）
+        (git_tmp_domain / "dev" / "KAUNetILT.py").write_text(
+            "class KAUNetILT:\n    pass\n# tampered\n", encoding="utf-8"
+        )
+        # 秒退训练脚本（工作区 = git 域）
+        write_script(git_tmp_domain, "train.py", "import sys; sys.exit(3)")
+        spec = make_spec(git_tmp_domain, experiment_id="EXP-WD-RO")
+        Runner().launch_detached(spec, state_dir=str(d), changed_files=["dev/KAUNetILT.py"])
+        time.sleep(1.0)
+        assert "changed_files" in json.loads((d / "restart_spec.json").read_text(encoding="utf-8"))
+
+        # 伪造重启风暴：restart_count=3 + 24h 滚动窗口内
+        spec_path = d / "restart_spec.json"
+        data = json.loads(spec_path.read_text(encoding="utf-8"))
+        data["restart_count"] = 3
+        data["last_restart_at"] = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+        spec_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        wd = Watchdog(tmp_path, interval_h=0.0, domain_repo_root=git_tmp_domain, registry=reg)
+        report = wd.run_once()
+        assert report["status"] == RESTART_EXHAUSTED
+        assert report["rollback"]["status"] == "ROLLED_BACK"
+        assert report["rollback"]["source"] == "watchdog"
+        assert report["rollback"]["mode"] == "inplace"
+        # git 改动已还原到 baseline
+        assert (git_tmp_domain / "dev" / "KAUNetILT.py").read_text(encoding="utf-8") == (
+            "class KAUNetILT:\n    pass\n"
+        )
+        # registry 已记账 ROLLED_BACK
+        assert reg.get_experiment("EXP-WD-RO")["status"] == "ROLLED_BACK"
+        # run 已终结：restart_spec 清理，watchdog 不再重启
+        assert not (d / "restart_spec.json").exists()
+        # recovery_action 保持 RESTART_EXHAUSTED（转人工信号，即使回滚成功）
         active = json.loads((d / "active_run.json").read_text(encoding="utf-8"))
         assert active["recovery_action"] == "RESTART_EXHAUSTED"

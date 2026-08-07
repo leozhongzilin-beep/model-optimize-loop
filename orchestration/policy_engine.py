@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from orchestration._common import load_yaml, any_path_matches, path_matches
+from orchestration._common import any_path_matches, load_yaml, path_matches
 from orchestration.decision_engine import metric_policy_dict
 from orchestration.schema import PermissionEnvelope, ResearchGoal
 
@@ -206,5 +206,5 @@ class PolicyEngine:
             stop_after=stop,
             metric_policy=metric_policy_dict(goal),
             active_risk_level=risk_level,
-            source_layers=[l for l in LAYER_PRIORITY if self.rules.get(l)],
+            source_layers=[layer for layer in LAYER_PRIORITY if self.rules.get(layer)],
         )
