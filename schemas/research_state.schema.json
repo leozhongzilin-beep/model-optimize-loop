@@ -145,6 +145,24 @@
       ],
       "default": null,
       "title": "Updated At"
+    },
+    "root_direction": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Root Direction"
+    },
+    "attribution_rounds": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Attribution Rounds",
+      "type": "integer"
     }
   },
   "required": [

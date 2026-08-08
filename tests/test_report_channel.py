@@ -11,6 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from orchestration.decision_engine import ATTRIBUTION_EXHAUSTED_REASON
 from orchestration.report_channel import ReportChannel
 
 
@@ -56,6 +57,36 @@ class TestRiskLevel:
     def test_low_risk_decision_mapping(self):
         for dec in ("KEEP_AS_BEST", "KEEP_AS_CANDIDATE", "REJECT", "RUN_CONFIRMATION"):
             assert ReportChannel.risk_level(dec) == "low", dec
+
+
+class TestRiskLevelAttribution:
+    """M7（Q15）：归因风险分级 —— REVISION_PACKAGE=low、预算耗尽/证据不足=high。"""
+
+    def test_revision_rollback_is_low(self):
+        # REVISION_PACKAGE 复用 ROLLBACK 决策（is_revision 标识）→ L2 自动放行、不停 loop
+        assert ReportChannel.risk_level("ROLLBACK", is_revision=True) == "low"
+
+    def test_plain_rollback_stays_high(self):
+        # 非 revision 的方向回滚（UNKNOWN 无对策包）仍高风险
+        assert ReportChannel.risk_level("ROLLBACK") == "high"
+        assert ReportChannel.risk_level("ROLLBACK", is_revision=False) == "high"
+
+    def test_budget_exhaustion_reject_is_high(self):
+        # 预算耗尽 → O1 方向舍弃 → 高风险送达
+        assert ReportChannel.risk_level("REJECT", reason=ATTRIBUTION_EXHAUSTED_REASON) == "high"
+
+    def test_plain_reject_stays_low(self):
+        assert ReportChannel.risk_level("REJECT") == "low"
+        assert ReportChannel.risk_level("REJECT", reason="no_improvement_or_trade") == "low"
+
+    def test_insufficient_evidence_high_even_on_accept_decision(self):
+        # 证据不足（无法归因）即使碰巧落在非高风险决策上也按 high 送达（Q15 防御）
+        assert ReportChannel.risk_level("KEEP_AS_BEST", failure_mode="INSUFFICIENT_EVIDENCE") == "high"
+        assert ReportChannel.risk_level("REJECT", failure_mode="INSUFFICIENT_EVIDENCE") == "high"
+        # 防御优先于 REVISION 降级：证据不足的 revision 决策仍按 high（当前决策空间不可达，
+        # 但公共 API 组合语义自洽——证据不足不静默放行）
+        assert ReportChannel.risk_level("ROLLBACK", is_revision=True,
+                                        failure_mode="INSUFFICIENT_EVIDENCE") == "high"
 
 
 class TestDeliver:

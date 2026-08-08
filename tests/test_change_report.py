@@ -7,7 +7,7 @@
 from pathlib import Path
 
 from orchestration.change_report import ChangeReport
-from orchestration.schema import Decision, ResearchGoal
+from orchestration.schema import Decision, Diagnosis, Finding, ResearchGoal
 
 
 def goal() -> ResearchGoal:
@@ -147,3 +147,89 @@ class TestLoad:
         r = ChangeReport(tmp_path)
         assert r.report_file == tmp_path / "CHANGE_REPORT.md"
         assert r.data_file == tmp_path / "CHANGE_REPORT.jsonl"
+
+
+class TestBackfillDiagnosis:
+    """M7（PRD scope 7 / Q15）：backfill_result 回填 diagnosis（failure_mode/root_direction/一行归因摘要）。"""
+
+    @staticmethod
+    def _overfit_diagnosis() -> Diagnosis:
+        return Diagnosis(
+            experiment_id="EXP-0043",
+            summary="过拟合：final_EPE 5.65->5.9 恶化且 train 仍在降、未回升、best 前有实质学习",
+            failure_mode="OVERFITTING",
+            findings=[Finding(type="NEGATIVE", claim="四证据 AND 命中 → 过拟合",
+                              evidence=["learned_before_best=True", "train_still_declining=True"],
+                              confidence=0.9)],
+        )
+
+    def test_backfill_result_backfills_diagnosis(self, tmp_path):
+        r = report(tmp_path)
+        r.record_commit(experiment_id="EXP-0043", change_type="LOSS_CHANGE",
+                        reason="过拟合对策", expected_outcome={}, changed_files=["dev/a.py"], changes={})
+        updated = r.backfill_result(
+            experiment_id="EXP-0043",
+            decision=Decision(experiment_id="EXP-0043", decision="ROLLBACK",
+                              reason="primary_regressed_rollback",
+                              evidence=["failure_mode=OVERFITTING"]),
+            result={"EPE": 6.0}, baseline={"EPE": 5.6}, goal=goal(),
+            diagnosis=self._overfit_diagnosis(), root_direction="overfitting_revision",
+        )
+        assert updated["result"]["failure_mode"] == "OVERFITTING"
+        assert updated["result"]["root_direction"] == "overfitting_revision"
+        summary = updated["result"]["attribution_summary"]
+        assert summary is not None
+        assert "OVERFITTING" in summary            # 一行归因摘要含 failure_mode
+        assert "overfitting_revision" in summary    # 含方向
+        assert "过拟合" in summary                   # 人类可读：复用 diagnosis.summary 自然语言
+
+    def test_backfill_derives_direction_from_next_experiment(self, tmp_path):
+        """未显式传 diagnosis/root_direction 时，从 decision.next_experiment 恢复归因字段
+        （与 learn.py MEDIUM-1 同源兜底：调用方只透传决策时主键不丢）。"""
+        r = report(tmp_path)
+        r.record_commit(experiment_id="EXP-0043", change_type="LOSS_CHANGE",
+                        reason="r", expected_outcome={}, changed_files=["a.py"], changes={})
+        updated = r.backfill_result(
+            experiment_id="EXP-0043",
+            decision=Decision(experiment_id="EXP-0043", decision="ROLLBACK",
+                              reason="primary_regressed_rollback",
+                              next_experiment={
+                                  "type": "REVISION_PACKAGE", "is_revision": True,
+                                  "failure_mode": "PATTERN_REGRESSION",
+                                  "root_direction": "pattern_revision",
+                              }),
+            result={"EPE": 6.0}, baseline={"EPE": 5.6}, goal=goal(),
+        )
+        assert updated["result"]["failure_mode"] == "PATTERN_REGRESSION"
+        assert updated["result"]["root_direction"] == "pattern_revision"
+        assert updated["result"]["attribution_summary"] is not None
+
+    def test_backfill_without_diagnosis_fields_none(self, tmp_path):
+        """无 diagnosis 的旧路径（纯超参实验）：归因字段显式 None，不误填。"""
+        r = report(tmp_path)
+        r.record_commit(experiment_id="EXP-0043", change_type="HYPERPARAMETER_SEARCH",
+                        reason="lr 搜索", expected_outcome={}, changed_files=["a.py"], changes={"lr": 0.1})
+        updated = r.backfill_result(
+            experiment_id="EXP-0043",
+            decision=Decision(experiment_id="EXP-0043", decision="KEEP_AS_BEST", reason="improved"),
+            result={"EPE": 5.2}, baseline={"EPE": 5.6}, goal=goal(),
+        )
+        assert updated["result"]["failure_mode"] is None
+        assert updated["result"]["root_direction"] is None
+        assert updated["result"]["attribution_summary"] is None
+
+    def test_write_markdown_renders_attribution_line(self, tmp_path):
+        r = report(tmp_path)
+        r.record_commit(experiment_id="EXP-0043", change_type="LOSS_CHANGE",
+                        reason="过拟合对策", expected_outcome={}, changed_files=["dev/a.py"], changes={})
+        r.backfill_result(
+            experiment_id="EXP-0043",
+            decision=Decision(experiment_id="EXP-0043", decision="ROLLBACK",
+                              reason="primary_regressed_rollback"),
+            result={"EPE": 6.0}, baseline={"EPE": 5.6}, goal=goal(),
+            diagnosis=self._overfit_diagnosis(), root_direction="overfitting_revision",
+        )
+        text = r.write_markdown().read_text(encoding="utf-8")
+        assert "归因:" in text
+        assert "OVERFITTING" in text
+        assert "overfitting_revision" in text

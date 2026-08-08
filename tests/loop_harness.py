@@ -115,10 +115,14 @@ def make_goal(*, max_iterations: int = 20, no_improvement_rounds: int = 3) -> Re
     })
 
 
-def write_fake_train(domain_root: Path) -> Path:
-    """把假训练脚本写入 domain 仓库 dev/（immutable_paths 允许写 **/dev/**）。"""
+def write_fake_train(domain_root: Path, script: str | None = None) -> Path:
+    """把假训练脚本写入 domain 仓库 dev/（immutable_paths 允许写 **/dev/**）。
+
+    script 缺省用 FAKE_TRAIN_SCRIPT；M5 归因集成测试可传入带 per-epoch 聚合行 +
+    train-loss 曲线的脚本（envelope 组装 + diagnose 所需）。
+    """
     p = domain_root / "dev" / "train_fake.py"
-    p.write_text(FAKE_TRAIN_SCRIPT, encoding="utf-8")
+    p.write_text(script or FAKE_TRAIN_SCRIPT, encoding="utf-8")
     return p
 
 
@@ -204,6 +208,11 @@ class RoundDriver:
         best: dict[str, float] | None = None,
         seed: int = 2026,
         worktree: bool = False,
+        diagnosis=None,
+        attribution_rounds: int = 0,
+        is_revision: bool = False,
+        root_direction: str | None = None,
+        max_attribution_rounds: int = 3,
     ) -> RoundOutcome:
         # 1. 审批门（L1/HYPERPARAMETER_SEARCH 免审）
         assert ApprovalGate(self.root).check(plan) == "approved"
@@ -287,29 +296,41 @@ class RoundDriver:
         ))
         self.reg.insert_metrics(plan.experiment_id, result.metrics)
         self.reg.insert_resource_usage(plan.experiment_id, runtime_s=result.duration_s)
-        # 10. 决策
+        # 10. 决策（M5：归因介入参数透传 —— diagnosis/attribution_rounds/is_revision/root_direction）
         decision = evaluate(
             result=result.metrics, baseline=baseline, goal=self.goal,
             experiment_id=plan.experiment_id, best=best,
             single_seed=True, experiment_type=plan.type,
             risk_level=plan.risk_level, run_status=result.status,
+            diagnosis=diagnosis, attribution_rounds=attribution_rounds,
+            is_revision=is_revision, root_direction=root_direction,
+            max_attribution_rounds=max_attribution_rounds,
         )
         self.reg.insert_decision(plan.experiment_id, decision.decision, decision.reason,
                                  decision.evidence, hypothesis_outcome=decision.hypothesis_outcome)
-        # 10b. M3 报告回填：决策后更新最新一条 PENDING → RESULT_BACKFILLED + 主指标 delta
+        # 10b. M3 报告回填：决策后更新最新一条 PENDING → RESULT_BACKFILLED + 主指标 delta；
+        #      M7 归因回填：diagnosis（failure_mode/root_direction/一行摘要）随结果落库
         self.change_report.backfill_result(
             experiment_id=plan.experiment_id, decision=decision,
             result=result.metrics, baseline=baseline, goal=self.goal,
+            diagnosis=diagnosis, root_direction=root_direction,
         )
         self.change_report.write_markdown()  # 人类可读视图保持最新（随时可查看）
-        # 10c. M3 报告通道：高风险结论入待通知队列（会话唤醒 drain；低风险打印会话输出即可）
-        if ReportChannel.risk_level(decision.decision) == "high":
+        # 10c. M3 报告通道 + M7 归因风险分级：高风险结论入待通知队列（会话唤醒 drain；
+        #      REVISION_PACKAGE=low 不停 loop、预算耗尽/证据不足=high 送达用户）
+        risk = ReportChannel.risk_level(
+            decision.decision, reason=decision.reason,
+            is_revision=bool((decision.next_experiment or {}).get("is_revision")),
+            failure_mode=diagnosis.failure_mode if diagnosis is not None else None,
+        )
+        if risk == "high":
             self.report_chan.enqueue(
                 level="high", title=f"{decision.decision}: {plan.experiment_id}",
                 detail=decision.reason, experiment_id=plan.experiment_id,
                 source="decision_engine",
             )
-        # 11. learn（REJECT/ROLLBACK 由 learn 内部过滤，不记录）
+        # 11. learn（M6：归因上下文透传 —— diagnosis/root_direction/attribution_rounds 三字段落库；
+        #     普通 REJECT 与 REQUEST_HUMAN_REVIEW 由 learn 内部过滤；预算耗尽 REJECT 记录负面经验）
         learn(
             candidate=Candidate(
                 experiment_id=plan.experiment_id, parent_run_id=plan.parent_run_id,
@@ -318,6 +339,8 @@ class RoundDriver:
             ),
             result=result.metrics, baseline=baseline, decision=decision, goal=self.goal,
             registry=self.reg, experience_file=self.exp_file,
+            diagnosis=diagnosis, root_direction=root_direction,
+            attribution_rounds=attribution_rounds,
         )
         # 12. UPDATE_STATE（协议 18 步）
         state = self.sm.apply_decision(decision, result.metrics, self.goal,
@@ -340,10 +363,11 @@ class RoundDriver:
                                 decision=decision, state=state,
                                 bundle=self._rebuild_bundle(state), stop=stop)
         # 14. ROLLBACK 分支（RollbackDispatcher 统一调度 → 撤销+记账+状态机收尾+teardown → IDLE）
+        #     M5：REVISION_PACKAGE 生命周期 —— 决策携带的 next_experiment 透传进 active_run.json
         if decision.decision == "ROLLBACK":
             rpt = RollbackDispatcher(self.root, domain_repo_root=self.domain).dispatch_rollback(
                 experiment_id=plan.experiment_id, reason=decision.reason, source="decision_engine",
-                changed_files=plan.changed_files,
+                changed_files=plan.changed_files, next_experiment=decision.next_experiment,
                 registry=self.reg, state_manager=self.sm, worktree_manager=self._get_wtm(),
             )
             state = self.sm.load_state()

@@ -34,7 +34,8 @@
         "TIMEOUT",
         "OOM",
         "INVALID",
-        "ROLLED_BACK"
+        "ROLLED_BACK",
+        "ROLLBACK_EXHAUSTED"
       ],
       "title": "Status",
       "type": "string"

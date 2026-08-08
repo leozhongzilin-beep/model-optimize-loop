@@ -92,6 +92,7 @@ class RollbackDispatcher:
         reason: str,
         source: str = "decision_engine",
         changed_files: list[str] | None = None,
+        next_experiment: dict | None = None,
         registry: Registry | None = None,
         state_manager: StateManager | None = None,
         worktree_manager: WorktreeManager | None = None,
@@ -106,6 +107,8 @@ class RollbackDispatcher:
         - 全部失败 → ROLLBACK_EXHAUSTED（registry 状态 + 审计事件 + recovery_action 转人工），
           worktree 模式保留 worktree 供诊断/人工接管。
         - 缺必需参数 = 调用方 bug → raise ValueError；运行时 git 失败 → ROLLBACK_EXHAUSTED。
+        - next_experiment（M5 REVISION_PACKAGE 生命周期）：回滚成功（撤销+记账+状态机收尾）后
+          透传进 active_run.json，供下一轮 FORM_HYPOTHESIS 读取（PRD §4）。
         """
         if source not in ROLLBACK_SOURCES:
             raise ValueError(f"未知回滚触发源: {source}")
@@ -115,9 +118,14 @@ class RollbackDispatcher:
 
         # 幂等守卫：已 ROLLED_BACK / ROLLBACK_EXHAUSTED → noop
         # （防 reviewer/watchdog 双触发源并发回滚；防 watchdog 每 30min 对耗尽 run 重复触发）
+        # M1（code-review）：已 ROLLED_BACK 的 NOOP 也须透传 next_experiment——双触发源并发
+        # （reviewer/watchdog 先回滚、decision_engine 后到）时 REVISION_PACKAGE 指令不因 NOOP 丢失；
+        # 已 ROLLBACK_EXHAUSTED（方向终结转人工）不透传，不得复活已舍弃方向。
         rec = reg.get_experiment(experiment_id)
         if rec is not None and rec.get("status") in ("ROLLED_BACK", "ROLLBACK_EXHAUSTED"):
             already = rec.get("status") == "ROLLED_BACK"
+            if already and next_experiment:
+                sm.persist_next_experiment(next_experiment)
             return {
                 "status": "NOOP",
                 "action": "already_rolled_back" if already else "already_exhausted",
@@ -176,6 +184,12 @@ class RollbackDispatcher:
                 mode=mode, reg=reg, sm=sm, from_state=from_state,
                 attempts=attempt, max_retries=max_retries, last_rpt=rpt,
             )
+
+        # M5 REVISION_PACKAGE 生命周期：回滚成功 → next_experiment 透传进 active_run.json，
+        # 下一轮 FORM_HYPOTHESIS 读取（PRD §4）。耗尽/失败不透传（方向已终结）。
+        # 幂等 NOOP 分支已在守卫内单独透传（M1），此处仅覆盖实际 ROLLED_BACK 路径。
+        if next_experiment and rpt["status"] == VERDICT_ROLLED_BACK:
+            sm.persist_next_experiment(next_experiment)
 
         return {**rpt, "mode": mode, "source": source, "from_state": from_state,
                 "attempts": attempt, "max_retries": max_retries}

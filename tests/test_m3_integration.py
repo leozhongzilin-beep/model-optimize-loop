@@ -26,7 +26,8 @@ def _plan(exp_id, parent, change):
 
 
 class TestChangeReportWired:
-    def test_rollback_round_report_backfilled_and_high_risk_enqueued(self, tmp_framework, tmp_domain):
+    def test_rollback_round_report_backfilled_and_high_risk_enqueued(
+            self, tmp_framework, tmp_domain, monkeypatch):
         # 领域仓库 git init + baseline（rollback 路径需要 git 撤销）+ 未提交改动
         _git(tmp_domain, "init", "-q")
         _git(tmp_domain, "config", "user.email", "t@t")
@@ -70,7 +71,10 @@ class TestChangeReportWired:
         import orchestration.report_channel as rc
         from orchestration.report_channel import main as rc_main
 
-        rc.default_queue_file = lambda root=None: tmp_framework / "state" / "pending_notifications.json"
+        # 经 monkeypatch（自动回滚）注入队列路径，不裸改模块级 default_queue_file——
+        # 裸赋值会在本进程泄漏到后续测试（M7 暴露：后置 ReportChannel 实例全部读错队列文件）。
+        monkeypatch.setattr(rc, "default_queue_file",
+                            lambda root=None: tmp_framework / "state" / "pending_notifications.json")
         assert rc_main(["--drain"]) == 0
         assert driver.report_chan.pending() == []
         # 已交付条目保留在队列文件归档（可追溯审计）

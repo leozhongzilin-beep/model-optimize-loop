@@ -48,6 +48,18 @@
       "title": "Summary",
       "type": "string"
     },
+    "failure_mode": {
+      "default": "UNKNOWN",
+      "enum": [
+        "OVERFITTING",
+        "PATTERN_REGRESSION",
+        "SEED_NOISE",
+        "INSUFFICIENT_EVIDENCE",
+        "UNKNOWN"
+      ],
+      "title": "Failure Mode",
+      "type": "string"
+    },
     "findings": {
       "items": {
         "$ref": "#/$defs/Finding"
@@ -68,6 +80,18 @@
       },
       "title": "Next Hypotheses",
       "type": "array"
+    },
+    "created_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Created At"
     }
   },
   "required": [

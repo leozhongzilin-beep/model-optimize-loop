@@ -5,6 +5,7 @@ from pydantic import ValidationError
 
 from orchestration.schema import (
     Candidate,
+    Diagnosis,
     FalsificationRule,
     ResearchGoal,
     SecondaryMetricDef,
@@ -130,3 +131,33 @@ class TestCandidateHypothesisRule:
         # ABLATION 按 PRD 属于推理型吗? 不 —— ABLATION 是单独类型, 不强制假设块
         c = Candidate.model_validate(_candidate(type="ABLATION", hypothesis_block=None, risk_level="L2"))
         assert c.hypothesis_block is None
+
+
+class TestDiagnosis:
+    def test_diagnosis_accepts_failure_mode(self):
+        d = Diagnosis.model_validate({
+            "experiment_id": "EXP-0060",
+            "summary": "过拟合",
+            "failure_mode": "OVERFITTING",
+        })
+        assert d.failure_mode == "OVERFITTING"
+
+    def test_invalid_failure_mode_rejected(self):
+        with pytest.raises(ValidationError):
+            Diagnosis.model_validate({
+                "experiment_id": "EXP-0060",
+                "summary": "bad",
+                "failure_mode": "NOT_A_MODE",
+            })
+
+    def test_failure_mode_defaults_to_unknown(self):
+        d = Diagnosis.model_validate({"experiment_id": "EXP-0060", "summary": "s"})
+        assert d.failure_mode == "UNKNOWN"
+
+    def test_finding_defaults(self):
+        d = Diagnosis.model_validate({
+            "experiment_id": "EXP-0060", "summary": "s",
+            "findings": [{"claim": "train 下降", "evidence": ["train_still_declining=True"], "confidence": 0.8}],
+        })
+        assert d.findings[0].type == "NEUTRAL"
+        assert d.findings[0].confidence == 0.8

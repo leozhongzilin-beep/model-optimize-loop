@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import platform
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -24,6 +25,14 @@ from orchestration._common import (
     sha256_text,
 )
 from orchestration.schema import ExperimentPlan
+
+# M4 diagnosability 契约：训练脚本改动判断（train.py / train_*.py / *_train.py）。
+# 只匹配明确的训练脚本命名约定，避免 "training_utils.py" 等**包含** train 的辅助模块
+# 被误判为训练脚本（M2，code-review）——契约检查不该阻断非训练改动。
+_TRAIN_SCRIPT_RE = re.compile(
+    r"(?:^|[/\\])(?:train(?:_[^/\\]*)?\.py|[^/\\]*_train\.py)$",
+    re.IGNORECASE,
+)
 
 ConfigValidator = Callable[[dict[str, Any]], tuple[bool, list[str]]]
 
@@ -280,6 +289,59 @@ class Preflight:
         except subprocess.TimeoutExpired:
             return {"name": "smoke_test", "status": "FAIL", "detail": "smoke test 超时"}
 
+    # -- diagnosability 契约（M4）-------------------------------------------- #
+
+    def _check_diagnosability(self, plan: ExperimentPlan, changed_files: list[str]) -> dict:
+        """diagnosability 契约（归因闭环 PRD §5/Q3）：每 epoch 聚合行 + best checkpoint = 硬性准入。
+
+        - 训练脚本（train*.py / entrypoint）缺失 → FAIL（REJECT_INSTRUMENTATION）
+        - 非训练脚本改动（配置/模型文件）→ 跳过（PASS），不误伤纯超参实验
+        """
+        from orchestration.instrumenter import check_diagnosability
+
+        target = self._training_script(plan, changed_files)
+        if target is None:
+            return {"name": "diagnosability", "status": "PASS", "detail": "无训练脚本改动（跳过契约检查）"}
+        path = self.domain_root / target
+        if not path.exists():
+            return {
+                "name": "diagnosability", "status": "FAIL",
+                "detail": f"训练脚本不存在: {target} → REJECT_INSTRUMENTATION",
+            }
+        src = path.read_text(encoding="utf-8", errors="replace")
+        facts = check_diagnosability(src)
+        missing = [k for k in ("per_epoch_eval", "best_checkpoint") if not facts[k]]
+        if not missing:
+            return {"name": "diagnosability", "status": "PASS", "detail": f"契约满足: {target}"}
+        # M4（code-review）：best_checkpoint 缺失时 instrumenter 无法合成（只能注入评估打印），
+        # 无论是否可调整都只能 REJECT_INSTRUMENTATION——不得用"可自动调整"误导 agent 以为能自动修复。
+        if "best_checkpoint" in missing:
+            return {
+                "name": "diagnosability", "status": "FAIL",
+                "detail": (f"缺 {missing}（best checkpoint 无法由 instrumenter 合成，须模型作者补充）"
+                           f" → REJECT_INSTRUMENTATION: {target}"),
+            }
+        # 仅缺 per_epoch_eval：instrumenter 可注入改写副本，但 preflight 阻断确认（不得静默放过）
+        if facts["adjustable"]:
+            return {
+                "name": "diagnosability", "status": "FAIL",
+                "detail": (f"缺 {missing}，可经 instrumenter 注入改写副本（改写后须重新 preflight）: {target}"),
+            }
+        return {
+            "name": "diagnosability", "status": "FAIL",
+            "detail": f"缺 {missing}，不可自动调整 → REJECT_INSTRUMENTATION: {target}",
+        }
+
+    def _training_script(self, plan: ExperimentPlan, changed_files: list[str]) -> str | None:
+        """定位训练脚本：显式 entrypoint 优先；否则 changed_files 中匹配 train*.py 的文件。"""
+        entry = plan.changes.get("entrypoint")
+        if isinstance(entry, str) and entry:
+            return entry
+        for f in changed_files:
+            if _TRAIN_SCRIPT_RE.search(f):
+                return f
+        return None
+
     # -- 主入口 ------------------------------------------------------------ #
 
     def run(
@@ -300,6 +362,7 @@ class Preflight:
             self._check_output_writable(config.get("output") or plan.changes.get("output")),
             self._check_environment(),
             self._check_smoke(plan),
+            self._check_diagnosability(plan, changed_files),
         ]
         warnings = [c["detail"] for c in checks if c["status"] == "WARN"]
         failed = [c for c in checks if c["status"] == "FAIL"]

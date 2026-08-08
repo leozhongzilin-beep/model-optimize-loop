@@ -331,12 +331,32 @@ class Finding(BaseModel):
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
 
 
+# 归因失败模式（diagnosis_engine 输出；Q9/Q18 定案，单标签 dominant）
+FAILURE_MODES = [
+    "OVERFITTING",
+    "PATTERN_REGRESSION",
+    "SEED_NOISE",
+    "INSUFFICIENT_EVIDENCE",
+    "UNKNOWN",
+]
+
+FailureMode = Literal[
+    "OVERFITTING",
+    "PATTERN_REGRESSION",
+    "SEED_NOISE",
+    "INSUFFICIENT_EVIDENCE",
+    "UNKNOWN",
+]
+
+
 class Diagnosis(BaseModel):
     experiment_id: str
     summary: str
+    failure_mode: FailureMode = "UNKNOWN"
     findings: list[Finding] = Field(default_factory=list)
     risks: list[Finding] = Field(default_factory=list)
     next_hypotheses: list[str] = Field(default_factory=list)
+    created_at: str | None = None
 
 
 # --------------------------------------------------------------------------- #
@@ -380,6 +400,10 @@ class ResearchState(BaseModel):
     pending_approvals: list[str] = Field(default_factory=list)
     last_decision: dict[str, Any] | None = None
     updated_at: str | None = None
+    # M3 归因预算（Q10/Q11）：root_direction 标识被归因方向；attribution_rounds 为
+    # 该方向已消耗的归因轮次（REVISION_PACKAGE +1，按方向独立，耗尽/对策有效归零）。
+    root_direction: str | None = None
+    attribution_rounds: int = Field(default=0, ge=0)
 
 
 # --------------------------------------------------------------------------- #

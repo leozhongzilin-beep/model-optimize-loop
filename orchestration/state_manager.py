@@ -13,7 +13,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from orchestration._common import load_json, write_json
+from orchestration._common import load_json, write_json, write_text_atomic
+from orchestration.decision_engine import ATTRIBUTION_EXHAUSTED_REASON
 from orchestration.schema import BestRun, Decision, ResearchGoal, ResearchState, utcnow_iso
 
 ALL_STATES = [
@@ -121,6 +122,26 @@ class StateManager:
         state.no_improvement_rounds = (
             0 if decision.decision == "KEEP_AS_BEST" else state.no_improvement_rounds + 1
         )
+        # M3 归因预算（Q10/Q11）：REVISION_PACKAGE +1；预算耗尽方向舍弃 → 归零；
+        # 对策有效（Q20 晋级 KEEP_AS_BEST）→ 方向收敛归零。按方向独立：换 root_direction → 归零重计。
+        # MEDIUM-3 修复：仅 Q20 revision-success 的 KEEP_AS_BEST 归零，普通晋级不得打断在途归因方向。
+        nx = decision.next_experiment or {}
+        if nx.get("type") == "REVISION_PACKAGE":
+            rev_dir = nx.get("root_direction")
+            if rev_dir and rev_dir != state.root_direction:
+                state.attribution_rounds = 0  # 按方向独立：不同方向不共享预算
+                state.root_direction = rev_dir
+            state.attribution_rounds += 1  # REVISE 消耗归因轮次
+        elif decision.decision == "REJECT" and decision.reason == ATTRIBUTION_EXHAUSTED_REASON:
+            state.attribution_rounds = 0  # 预算耗尽 → 方向舍弃（O1）
+            state.root_direction = None
+        elif (
+            decision.decision == "KEEP_AS_BEST"
+            and decision.reason == "revision_secondary_improved_within_noise_band"
+            and state.root_direction is not None
+        ):
+            state.attribution_rounds = 0  # 对策有效 → 方向收敛
+            state.root_direction = None
         state.current_experiment_id = decision.experiment_id
         state.last_decision = decision.model_dump(mode="json")
         self.save_state(state)
@@ -185,6 +206,32 @@ class StateManager:
             return
         run["recovery_action"] = action
         write_json(self.active_run_file, run)
+
+    def persist_next_experiment(self, next_experiment: dict) -> None:
+        """把 REVISION_PACKAGE next_experiment 透传进 active_run.json（M5，PRD §4）。
+
+        回滚调度层在 dispatch_rollback 后调用：撤销 + 记账 + 状态机收尾完成，
+        再把决策携带的方向级对策包写回 active_run，供下一轮 FORM_HYPOTHESIS 读取
+        （作为 exploratory=true 多变量包继续迭代，不消耗新的归因预算初始化）。
+
+        M3（code-review）：active_run.json 是 watchdog 并发 actor 共享文件，
+        read-modify-write 必须原子写（临时文件 + os.replace）——写一半崩溃不得
+        截断既有状态/让 restore() 误读为 IDLE。
+        """
+        run = self.restore()
+        if run is None:
+            run = {"state": "IDLE", "previous_state": None}
+        run["next_experiment"] = next_experiment
+        import json as _json
+
+        write_text_atomic(self.active_run_file, _json.dumps(run, ensure_ascii=False, indent=2))
+
+    def read_next_experiment(self) -> dict | None:
+        """读取 active_run.json 中透传的 next_experiment（下一轮 FORM_HYPOTHESIS 读取）。"""
+        run = self.restore()
+        if run is None:
+            return None
+        return run.get("next_experiment")
 
     def clear_active_run(self) -> None:
         if self.active_run_file.exists():

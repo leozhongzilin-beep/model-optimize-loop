@@ -13,6 +13,11 @@ Option A 定案（无 Python 推送基建，out of scope）：
 
 分级（risk_level）：ROLLBACK / ROLLBACK_EXHAUSTED / REQUEST_HUMAN_REVIEW / STOP_* → high，
 其余决策 → low。晋级 Best 独立只读审查结论（scope 9）也经本通道告知用户。
+
+M7 归因风险分级（Q15）：REVISION_PACKAGE（归因对策，L2 自动放行、不停 loop）→ low；
+预算耗尽（方向舍弃 O1，reason=ATTRIBUTION_EXHAUSTED_REASON）与证据不足
+（failure_mode=INSUFFICIENT_EVIDENCE，无法归因）→ high。分级输入除 decision 外还需
+reason / is_revision / failure_mode（loop 调度层接线时透传）。
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ import uuid
 from pathlib import Path
 
 from orchestration._common import write_text_atomic
+from orchestration.decision_engine import ATTRIBUTION_EXHAUSTED_REASON
 from orchestration.schema import utcnow_iso
 
 HIGH_RISK_DECISIONS: frozenset[str] = frozenset({
@@ -114,8 +120,24 @@ class ReportChannel:
     # ------------------------------------------------------------------ #
 
     @staticmethod
-    def risk_level(decision: str) -> str:
-        """决策到通知级别的映射：高风险结论推通知，其余打印会话输出。"""
+    def risk_level(decision: str, *, reason: str | None = None,
+                   is_revision: bool = False, failure_mode: str | None = None) -> str:
+        """决策到通知级别的映射（M7 归因风险分级，Q15）。
+
+        REVISION_PACKAGE 复用 ROLLBACK 决策（is_revision 标识）→ low：L2 自动放行、不停 loop；
+        预算耗尽 REJECT（reason=ATTRIBUTION_EXHAUSTED_REASON）→ high：O1 方向舍弃，需用户注意；
+        证据不足（failure_mode=INSUFFICIENT_EVIDENCE）→ high：无法归因，不静默放行。
+        其余沿用 M3 分级（ROLLBACK / ROLLBACK_EXHAUSTED / REQUEST_HUMAN_REVIEW / STOP_* → high）。
+        """
+        # 证据不足防御优先（review LOW-1）：即使碰巧落在 REVISION 降级组合上也按 high 送达——
+        # 当前决策空间不可达（决策引擎只对 OVERFITTING/PATTERN_REGRESSION 生成 REVISION_PACKAGE），
+        # 但公共 API 组合语义自洽（无法归因的结果不静默放行）。
+        if failure_mode == "INSUFFICIENT_EVIDENCE":
+            return "high"
+        if decision == "ROLLBACK" and is_revision:
+            return "low"
+        if decision == "REJECT" and reason == ATTRIBUTION_EXHAUSTED_REASON:
+            return "high"
         if decision in HIGH_RISK_DECISIONS or decision.startswith(STOP_PREFIX):
             return "high"
         return "low"

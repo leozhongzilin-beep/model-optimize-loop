@@ -1,7 +1,8 @@
-"""change_report — 修改报告程序化生成 (M3, PRD scope 7/8)。
+"""change_report — 修改报告程序化生成 (M3, PRD scope 7/8) + M7 归因回填。
 
 每轮代码/配置改动自动生成一条报告（为何改 / 预期结果 / 改动点），
-决策后回填结果（decision/reason/evidence/delta_rel）。追加式、循环中累计。
+决策后回填结果（decision/reason/evidence/delta_rel）。M7（Q15）额外回填归因结论：
+failure_mode / root_direction / 人类可读一行归因摘要，使"归因结论可追溯"。
 
 存储：
   - CHANGE_REPORT.jsonl  结构化追加（append-only；backfill 只重写单条）
@@ -16,7 +17,7 @@ from pathlib import Path
 
 from orchestration._common import write_text_atomic
 from orchestration.decision_engine import relative_change
-from orchestration.schema import utcnow_iso
+from orchestration.schema import Diagnosis, utcnow_iso
 
 STATUS_PENDING = "PENDING_RESULT"
 STATUS_BACKFILLED = "RESULT_BACKFILLED"
@@ -28,6 +29,26 @@ def _fmt(value) -> str:
     if isinstance(value, str):
         return value
     return json.dumps(value, ensure_ascii=False)
+
+
+def _attribution_summary(diagnosis: Diagnosis | None, root_direction: str | None,
+                         failure_mode: str | None) -> str | None:
+    """人类可读一行归因摘要（Q15）：failure_mode + 诊断一句话 + 方向。
+
+    diagnosis 缺省时（仅从 next_experiment 恢复字段的调用方）退化为结构化字段串。
+    """
+    if diagnosis is not None:
+        summary = diagnosis.summary or diagnosis.failure_mode
+        line = f"{diagnosis.failure_mode}: {summary}"
+        if root_direction:
+            line += f" (root_direction={root_direction})"
+        return line
+    parts = []
+    if failure_mode:
+        parts.append(f"failure_mode={failure_mode}")
+    if root_direction:
+        parts.append(f"root_direction={root_direction}")
+    return " | ".join(parts) if parts else None
 
 
 class ChangeReport:
@@ -113,9 +134,19 @@ class ChangeReport:
         result: dict | None = None,
         baseline: dict | None = None,
         goal=None,
+        diagnosis: Diagnosis | None = None,
+        root_direction: str | None = None,
     ) -> dict | None:
-        """决策后回填最新一条待回填(PENDING)报告的结果（decision/reason/evidence/delta_rel）。"""
+        """决策后回填最新一条待回填(PENDING)报告的结果。
+
+        M7（Q15）：额外回填归因结论 —— failure_mode / root_direction / 人类可读一行归因摘要。
+        diagnosis 缺省时从 decision.next_experiment 恢复 failure_mode/root_direction（与 learn.py
+        MEDIUM-1 同源兜底：调用方只透传决策时主键不丢，如从 active_run.json 重放 REVISION_PACKAGE）。
+        """
         dec = decision.model_dump(mode="json") if hasattr(decision, "model_dump") else dict(decision)
+        nx = dec.get("next_experiment") or {}
+        failure_mode = (diagnosis.failure_mode if diagnosis is not None else None) or nx.get("failure_mode")
+        rev_dir = root_direction or nx.get("root_direction")
 
         delta_rel = None
         if result and baseline and goal is not None:
@@ -143,6 +174,9 @@ class ChangeReport:
                 "reason": dec.get("reason"),
                 "evidence": dec.get("evidence") or [],
                 "delta_rel": delta_rel,
+                "failure_mode": failure_mode,
+                "root_direction": rev_dir,
+                "attribution_summary": _attribution_summary(diagnosis, rev_dir, failure_mode),
                 "created_at": utcnow_iso(),
             },
         }
@@ -185,6 +219,9 @@ class ChangeReport:
                 lines.append(f"- 结果: **{decision_label}** — {res.get('reason', '')}")
                 if res.get("delta_rel") is not None:
                     lines.append(f"- 主指标相对变化: {res['delta_rel']:+.4f}")
+                if res.get("attribution_summary"):
+                    # M7：一行归因摘要（failure_mode + 诊断一句话 + 方向），人类可读
+                    lines.append(f"- 归因: {res['attribution_summary']}")
                 if res.get("evidence"):
                     lines.append(f"- evidence: {_fmt(res['evidence'])}")
             else:

@@ -5,7 +5,13 @@ from orchestration.decision_engine import (
     evaluate_falsification,
     evaluate_stop,
 )
-from orchestration.schema import FalsificationRule, ResearchGoal, SecondaryMetricDef
+from orchestration.schema import (
+    Diagnosis,
+    FalsificationRule,
+    Finding,
+    ResearchGoal,
+    SecondaryMetricDef,
+)
 
 
 def goal(**overrides) -> ResearchGoal:
@@ -285,3 +291,168 @@ class TestStopConditions:
         g = goal()
         s = evaluate_stop(goal=g, result={"EPE": 5.5}, iterations_used=1, gpu_hours_used=2, no_improvement_rounds=0)
         assert s is None
+
+
+def _diag(fm: str) -> Diagnosis:
+    """构造最小 Diagnosis（decision_engine 只消费 failure_mode）。"""
+    return Diagnosis(
+        experiment_id="EXP-0042",
+        summary=f"{fm} 归因",
+        failure_mode=fm,
+        findings=[Finding(type="NEGATIVE", claim="x", evidence=[], confidence=0.8)],
+    )
+
+
+class TestAttributionBranch:
+    """M3 归因介入分支（PRD 接口契约 §3）：仅主指标退化 → primary_regressed_rollback 介入归因。"""
+
+    # ---- OVERFITTING / PATTERN_REGRESSION → ROLLBACK + REVISION_PACKAGE ----
+
+    def test_regressed_overfitting_with_budget_returns_revision_package(self):
+        # EPE 5.6->6.0 = -7.1% (≤ -min 2%) + OVERFITTING + 预算未满 → ROLLBACK + revision 包
+        d = call({"EPE": 6.0, "L2": 9900.0, "PVB": 200.0, "runtime_ms": 1000.0},
+                 diagnosis=_diag("OVERFITTING"), attribution_rounds=0)
+        assert d.decision == "ROLLBACK"
+        assert d.next_experiment["type"] == "REVISION_PACKAGE"
+        assert d.next_experiment["is_revision"] is True
+        assert d.next_experiment["exploratory"] is True
+        assert d.next_experiment["failure_mode"] == "OVERFITTING"
+        assert d.next_experiment["attribution_round"] == 1
+        assert d.next_experiment["max_attribution_rounds"] == 3
+        assert d.next_experiment["focus"] == "single_primary_hypothesis"  # Q20 对策聚焦单主假设
+
+    def test_regressed_pattern_regression_with_budget_returns_revision_package(self):
+        d = call({"EPE": 6.0, "L2": 9900.0, "PVB": 200.0, "runtime_ms": 1000.0},
+                 diagnosis=_diag("PATTERN_REGRESSION"), attribution_rounds=1)
+        assert d.decision == "ROLLBACK"
+        assert d.next_experiment["failure_mode"] == "PATTERN_REGRESSION"
+        assert d.next_experiment["attribution_round"] == 2  # 已用 1 轮 → 本轮第 2 轮
+
+    def test_revision_package_carries_root_direction(self):
+        d = call({"EPE": 6.0, "L2": 9900.0, "PVB": 200.0, "runtime_ms": 1000.0},
+                 diagnosis=_diag("OVERFITTING"), root_direction="corner-regularization")
+        assert d.next_experiment["root_direction"] == "corner-regularization"
+
+    def test_revision_package_root_direction_defaults_to_failure_mode(self):
+        d = call({"EPE": 6.0, "L2": 9900.0, "PVB": 200.0, "runtime_ms": 1000.0},
+                 diagnosis=_diag("OVERFITTING"))
+        assert d.next_experiment["root_direction"] == "overfitting_revision"
+
+    # ---- SEED_NOISE → 补 seed 确认实验 ----
+
+    def test_regressed_seed_noise_requests_confirmation(self):
+        # 小回归（噪声带内，M2 实际会判 SEED_NOISE 的区间）：EPE 5.6->5.65 = -0.9% → 补 seed 确认
+        d = call({"EPE": 5.65, "L2": 10000.0, "PVB": 200.0, "runtime_ms": 1000.0},
+                 diagnosis=_diag("SEED_NOISE"))
+        assert d.decision == "RUN_CONFIRMATION"
+        assert d.next_experiment["type"] == "CONFIRMATION_RUN"
+
+    def test_seed_noise_confirmation_does_not_consume_budget(self):
+        # SEED_NOISE 确认实验不消耗归因预算（Q21）：即使 attribution_rounds=3 也路由确认而非舍弃
+        d = call({"EPE": 6.0, "L2": 9900.0, "PVB": 200.0, "runtime_ms": 1000.0},
+                 diagnosis=_diag("SEED_NOISE"), attribution_rounds=3)
+        assert d.decision == "RUN_CONFIRMATION"
+
+    def test_m2_seed_noise_routes_confirmation_end_to_end(self):
+        # M2 真实产出 SEED_NOISE（小回归噪声带内）→ M3 路由 RUN_CONFIRMATION，而非 REJECT（HIGH-2）
+        from orchestration.diagnosis_engine import DiagnosisParams, diagnose
+
+        envelope = {
+            "experiment_id": "EXP-0042",
+            "train_loss_curve": [1.0] * 10,  # 走平：不触发过拟合
+            "final": {"L2": 42364.0, "PVB": 44715.0, "EPE": 10.45},
+            "best": {"L2": 42364.0, "PVB": 44715.0, "EPE": 10.45},
+            "per_testcase": [{"idx": i, "L2": 1.0, "PVB": 1.0, "EPE": 1.0} for i in range(5)],
+        }
+        baseline = {"EPE": 10.4, "L2": 42364.0, "PVB": 44715.0}
+        dg = diagnose(envelope=envelope, baseline=baseline, params=DiagnosisParams())
+        assert dg.failure_mode == "SEED_NOISE"
+        # goal 默认 primary_floor EPE=8.0，会先触发 floor ROLLBACK → 用无 floor 的 goal 测归因路由
+        d = call({"EPE": 10.45, "L2": 42364.0, "PVB": 44715.0, "runtime_ms": 1000.0},
+                 baseline=baseline, g=goal(primary_floor={}), diagnosis=dg)
+        assert d.decision == "RUN_CONFIRMATION"
+
+    # ---- INSUFFICIENT_EVIDENCE → 方法层缺证据转人工（Q21）----
+
+    def test_regressed_insufficient_evidence_requests_human(self):
+        d = call({"EPE": 6.0, "L2": 9900.0, "PVB": 200.0, "runtime_ms": 1000.0},
+                 diagnosis=_diag("INSUFFICIENT_EVIDENCE"))
+        assert d.decision == "REQUEST_HUMAN_REVIEW"
+        assert d.next_experiment["action"] == "human_review_insufficient_evidence"
+
+    # ---- 预算耗尽 → 方向舍弃（O1），分类命中也不再 revision ----
+
+    def test_budget_exhausted_discards_direction(self):
+        d = call({"EPE": 6.0, "L2": 9900.0, "PVB": 200.0, "runtime_ms": 1000.0},
+                 diagnosis=_diag("OVERFITTING"), attribution_rounds=3)
+        assert d.decision == "REJECT"
+        assert "attribution_budget_exhausted" in d.reason
+        assert d.next_experiment is None
+
+    def test_budget_exhausted_ignores_failure_mode(self):
+        # 耗尽时即使 PATTERN_REGRESSION 也舍弃，不再生成 revision 包
+        d = call({"EPE": 6.0, "L2": 9900.0, "PVB": 200.0, "runtime_ms": 1000.0},
+                 diagnosis=_diag("PATTERN_REGRESSION"), attribution_rounds=3)
+        assert d.decision == "REJECT"
+        assert d.next_experiment is None
+
+    # ---- 无 diagnosis / UNKNOWN → 原 ROLLBACK（不生成 revision 包，转 LLM 判断）----
+
+    def test_regressed_without_diagnosis_plain_rollback(self):
+        d = call({"EPE": 6.0, "L2": 9900.0, "PVB": 200.0, "runtime_ms": 1000.0})
+        assert d.decision == "ROLLBACK"
+        assert d.next_experiment is None  # 无归因 → 不介入
+
+    def test_regressed_unknown_failure_mode_plain_rollback(self):
+        # UNKNOWN = 无确定性信号 → 转 LLM 判断，框架不强制 revision 包
+        d = call({"EPE": 6.0, "L2": 9900.0, "PVB": 200.0, "runtime_ms": 1000.0},
+                 diagnosis=_diag("UNKNOWN"))
+        assert d.decision == "ROLLBACK"
+        assert d.next_experiment is None
+
+    # ---- REJECT（持平/微动）不触发归因、不生成 revision（Q14）----
+
+    def test_flat_regression_reject_no_revision_even_with_diagnosis(self):
+        # EPE 5.6->5.65 = -0.9%（在 -min 2% 内）→ REJECT，即使带了 OVERFITTING 诊断也不介入
+        d = call({"EPE": 5.65, "L2": 10000.0, "PVB": 200.0, "runtime_ms": 1000.0},
+                 diagnosis=_diag("OVERFITTING"))
+        assert d.decision == "REJECT"
+        assert d.next_experiment is None
+
+    # ---- Q20：REVISION_PACKAGE 晋级（仅限 revision）----
+
+    def test_revision_within_band_secondary_improved_keeps_best(self):
+        # revision：EPE 5.6->5.66 = -1.07%（> -band 2%），L2 +5% 改善 → KEEP_AS_BEST
+        d = call({"EPE": 5.66, "L2": 9500.0, "PVB": 200.0, "runtime_ms": 1000.0},
+                 is_revision=True)
+        assert d.decision == "KEEP_AS_BEST"
+        assert "revision_secondary_improved" in d.reason
+
+    def test_revision_within_band_secondary_improved_not_beating_best_is_candidate(self):
+        # HIGH-1：存在更优 best（EPE 5.1）时，revision 噪声带内晋级不得覆盖 best → KEEP_AS_CANDIDATE
+        best = {"EPE": 5.1, "L2": 9500.0, "PVB": 190.0}
+        d = call({"EPE": 5.66, "L2": 9500.0, "PVB": 200.0, "runtime_ms": 1000.0},
+                 is_revision=True, best=best)
+        assert d.decision == "KEEP_AS_CANDIDATE"
+        assert "revision_secondary_improved" in d.reason
+
+    def test_revision_within_band_no_secondary_improve_rejects(self):
+        # revision：EPE 在噪声带内但无任一副指标改善 → 不晋级，REJECT
+        d = call({"EPE": 5.66, "L2": 10000.0, "PVB": 200.0, "runtime_ms": 1000.0},
+                 is_revision=True)
+        assert d.decision == "REJECT"
+        assert d.next_experiment is None
+
+    def test_non_revision_within_band_secondary_improved_not_promoted(self):
+        # 非 revision：EPE 在噪声带内 + 副指标改善 → 不晋级（仅限 revision），REJECT
+        d = call({"EPE": 5.66, "L2": 9500.0, "PVB": 200.0, "runtime_ms": 1000.0},
+                 is_revision=False)
+        assert d.decision == "REJECT"
+
+    def test_revision_true_regression_still_attribution_not_promoted(self):
+        # revision 但主指标真退化（EPE -5.4% < -band）+ OVERFITTING → 走归因分支（再出 revision 包），非晋级
+        d = call({"EPE": 5.9, "L2": 9500.0, "PVB": 200.0, "runtime_ms": 1000.0},
+                 is_revision=True, diagnosis=_diag("OVERFITTING"), attribution_rounds=1)
+        assert d.decision == "ROLLBACK"
+        assert d.next_experiment["type"] == "REVISION_PACKAGE"
+        assert d.next_experiment["attribution_round"] == 2

@@ -43,6 +43,17 @@ tunable_params:
     - { name: "shots", type: bool }
     - { name: "no_finetune", type: bool }
 
+# ---- 归因闭环诊断参数（diagnosis_engine 阈值，与 policies/domain/ai_ilt.yaml 一致）----
+diagnosis:
+  seed_noise_band: 0.02
+  max_attribution_rounds: 3
+  train_decline_threshold: 0.01
+  train_divergence_threshold: 0.03
+  learned_before_best_threshold: 0.05
+  pattern_top_fraction: 0.05
+  pattern_top_decile_contribution: 0.60
+  overfit_eval_worsening_k: 5
+
 # ---- 不可变训练条件（不得被候选覆盖）----
 frozen_train_conditions:
   benchmark: "MetalSet"

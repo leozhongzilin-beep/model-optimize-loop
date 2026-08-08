@@ -146,6 +146,85 @@ class TestDispatchInplace:
         assert (git_repo / "config.yaml").read_text(encoding="utf-8") == "lr: 0.01\n"
 
 
+class TestDispatchNextExperiment:
+    def test_rollback_persists_next_experiment_to_active_run(self, framework, git_repo, sm):
+        """M5：REVISION_PACKAGE 生命周期 —— dispatch_rollback 后 next_experiment 透传进 active_run.json。
+
+        PRD §4：decision_engine 返回 ROLLBACK + next_experiment{type:REVISION_PACKAGE,...}
+        → dispatch_rollback（撤销+记账+状态机收尾）→ next_experiment 透传 → 下一轮 FORM_HYPOTHESIS 读取。
+        """
+        _register(git_repo, framework)
+        _at_run_evaluation(sm)
+        (git_repo / "config.yaml").write_text("lr: 0.01\n", encoding="utf-8")
+        reg = Registry(framework / "registry")
+        nx = {
+            "type": "REVISION_PACKAGE",
+            "is_revision": True,
+            "exploratory": True,
+            "root_direction": "overfitting_revision",
+            "failure_mode": "OVERFITTING",
+            "attribution_round": 1,
+            "max_attribution_rounds": 3,
+            "focus": "single_primary_hypothesis",
+        }
+        rpt = _dispatcher(framework, git_repo).dispatch_rollback(
+            experiment_id="EXP-0042", reason="primary_regressed_rollback", source="decision_engine",
+            changed_files=["config.yaml"], next_experiment=nx,
+            registry=reg, state_manager=sm,
+        )
+        assert rpt["status"] == "ROLLED_BACK"
+        # 状态机收尾到 IDLE 后，next_experiment 透传进 active_run.json（下一轮 FORM_HYPOTHESIS 读取）
+        assert sm.restore()["state"] == "IDLE"
+        assert sm.read_next_experiment() == nx
+
+    def test_rollback_without_next_experiment_keeps_absent(self, framework, git_repo, sm):
+        """M5：普通 ROLLBACK（无 revision 包）不透传 next_experiment —— active_run 不出现该字段。"""
+        _register(git_repo, framework)
+        _at_run_evaluation(sm)
+        (git_repo / "config.yaml").write_text("lr: 0.01\n", encoding="utf-8")
+        reg = Registry(framework / "registry")
+        _dispatcher(framework, git_repo).dispatch_rollback(
+            experiment_id="EXP-0042", reason="primary_regressed", source="decision_engine",
+            changed_files=["config.yaml"], registry=reg, state_manager=sm,
+        )
+        assert sm.read_next_experiment() is None
+
+    def test_noop_rolled_back_persists_next_experiment(self, framework, git_repo, sm):
+        """M1（code-review）：幂等守卫 NOOP（已 ROLLED_BACK）时 next_experiment 仍须透传。
+
+        双触发源并发（reviewer/watchdog 先回滚，decision_engine 后到）是幂等守卫存在的场景；
+        若 NOOP 分支不透传，REVISION_PACKAGE 指令在该场景被静默丢弃（dead branch 修复）。
+        ROLLBACK_EXHAUSTED 方向已终结，不透传（不得复活已舍弃方向）。
+        """
+        reg = _register(git_repo, framework)
+        reg.update_status("EXP-0042", "ROLLED_BACK")  # 幂等守卫：已回滚 → NOOP
+        _at_run_evaluation(sm)
+        (git_repo / "config.yaml").write_text("lr: 0.01\n", encoding="utf-8")
+        nx = {"type": "REVISION_PACKAGE", "is_revision": True, "root_direction": "overfitting_revision"}
+        rpt = _dispatcher(framework, git_repo).dispatch_rollback(
+            experiment_id="EXP-0042", reason="primary_regressed_rollback", source="decision_engine",
+            changed_files=["config.yaml"], next_experiment=nx,
+            registry=reg, state_manager=sm,
+        )
+        assert rpt["status"] == "NOOP"
+        assert sm.read_next_experiment() == nx  # NOOP 不透传则此处 None → RED
+
+    def test_noop_exhausted_does_not_resurrect_direction(self, framework, git_repo, sm):
+        """M1（code-review）：ROLLBACK_EXHAUSTED（方向已终结转人工）→ 不透传，不得复活。"""
+        reg = _register(git_repo, framework)
+        reg.update_status("EXP-0042", "ROLLBACK_EXHAUSTED")
+        _at_run_evaluation(sm)
+        (git_repo / "config.yaml").write_text("lr: 0.01\n", encoding="utf-8")
+        nx = {"type": "REVISION_PACKAGE", "is_revision": True, "root_direction": "x"}
+        rpt = _dispatcher(framework, git_repo).dispatch_rollback(
+            experiment_id="EXP-0042", reason="r", source="reviewer",
+            changed_files=["config.yaml"], next_experiment=nx,
+            registry=reg, state_manager=sm,
+        )
+        assert rpt["status"] == "NOOP"
+        assert sm.read_next_experiment() is None
+
+
 class TestDispatchWorktree:
     def test_worktree_rollback_resets_and_tears_down(self, framework, git_repo, sm):
         wtm = WorktreeManager(framework, domain_repo_root=git_repo)

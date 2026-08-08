@@ -1,10 +1,17 @@
-"""learn 经验记录与检索测试 (grill-me Feature 2)。"""
+"""learn 经验记录与检索测试 (grill-me Feature 2 + M6 归因三字段)。"""
 
 import json
 
 from orchestration.learn import learn, load_experiences, main, match_experience
 from orchestration.registry import Registry
-from orchestration.schema import Candidate, Decision, ExperimentRecord, ResearchGoal
+from orchestration.schema import (
+    Candidate,
+    Decision,
+    Diagnosis,
+    ExperimentRecord,
+    Finding,
+    ResearchGoal,
+)
 
 
 def goal() -> ResearchGoal:
@@ -300,3 +307,271 @@ class TestCli:
         out = capsys.readouterr().out
         assert rc == 0
         assert "No matched experiences." in out
+
+
+# ============================================================================ #
+# M6 知识沉淀：failure_mode/root_direction/pattern 三字段 + 负面经验带对策 +
+# match_experience 按 failure_mode 主键结构化检索（PRD Q12 / M6 单测）
+# ============================================================================ #
+
+
+def _diag(fm="OVERFITTING", summary="过拟合：best 后 eval 回升，train 仍在降") -> Diagnosis:
+    return Diagnosis(
+        experiment_id="EXP-0042", summary=summary, failure_mode=fm,
+        findings=[Finding(type="NEGATIVE", claim=summary, evidence=[], confidence=0.9)],
+    )
+
+
+def _revision_decision(fm="OVERFITTING", round_=1) -> Decision:
+    """REVISION_PACKAGE 方向级对策包（E1 ROLLBACK 决策携带，Q8 R-B）。"""
+    return Decision(
+        experiment_id="EXP-0042", decision="ROLLBACK", reason="primary_regressed_rollback",
+        next_experiment={
+            "type": "REVISION_PACKAGE", "is_revision": True, "exploratory": True,
+            "root_direction": f"{fm.lower()}_revision", "failure_mode": fm,
+            "attribution_round": round_, "max_attribution_rounds": 3,
+            "focus": "single_primary_hypothesis",
+        },
+    )
+
+
+def _exhausted_decision(fm="OVERFITTING") -> Decision:
+    """归因预算耗尽 → 方向舍弃（O1），REJECT 不带 next_experiment。"""
+    return Decision(
+        experiment_id="EXP-0042", decision="REJECT",
+        reason="attribution_budget_exhausted_discard",
+        evidence=[f"failure_mode={fm}", "attribution_rounds=3 >= max=3"],
+    )
+
+
+class TestLearnAttributionFields:
+    """M6: 三字段（failure_mode/root_direction/pattern）落库 + 负面经验带对策。"""
+
+    def test_rollback_revision_writes_three_fields(self, tmp_path):
+        """E1 ROLLBACK + REVISION_PACKAGE：failure_mode/root_direction/pattern + is_revision 落库。"""
+        f = tmp_path / "exp.jsonl"
+        d = learn(
+            candidate=cand(), result={"EPE": 5.9}, baseline={"EPE": 5.6},
+            decision=_revision_decision(), goal=goal(),
+            registry=Registry(tmp_path / "reg"), experience_file=f,
+            diagnosis=_diag(), attribution_rounds=0,
+        )
+        assert d is not None
+        assert d["failure_mode"] == "OVERFITTING"
+        assert d["root_direction"] == "overfitting_revision"
+        assert d["pattern"] == "过拟合：best 后 eval 回升，train 仍在降"
+        assert d["is_revision"] is True
+        assert d["attribution_round"] == 1
+        assert d["outcome"] == "negative"
+        assert d["rolled_back"] is True
+
+    def test_keep_as_best_with_diagnosis_writes_failure_mode(self, tmp_path):
+        """KEEP_AS_BEST 带 diagnosis → failure_mode + pattern 落库（根因可检索正面对策）。"""
+        f = tmp_path / "exp.jsonl"
+        d = learn(
+            candidate=cand(), result={"EPE": 5.2}, baseline={"EPE": 5.6},
+            decision=decision("KEEP_AS_BEST"), goal=goal(),
+            registry=Registry(tmp_path / "reg"), experience_file=f,
+            diagnosis=_diag("SEED_NOISE", "退化在噪声带内"),
+        )
+        assert d is not None
+        assert d["failure_mode"] == "SEED_NOISE"
+        assert d["pattern"] == "退化在噪声带内"
+        assert d["confirmed"] is True
+        assert d["root_direction"] is None
+
+    def test_exhaustion_reject_records_negative_experience_with_effect(self, tmp_path):
+        """M6 核心：归因预算耗尽 REJECT → 负面经验（附对策+效果），不再被过滤。"""
+        f = tmp_path / "exp.jsonl"
+        d = learn(
+            candidate=cand(), result={"EPE": 6.2}, baseline={"EPE": 5.6},
+            decision=_exhausted_decision(), goal=goal(),
+            registry=Registry(tmp_path / "reg"), experience_file=f,
+            diagnosis=_diag(), root_direction="overfitting_revision", attribution_rounds=3,
+        )
+        assert d is not None
+        assert d["decision"] == "REJECT"
+        assert d["reason"] == "attribution_budget_exhausted_discard"
+        assert d["attribution_exhausted"] is True
+        assert d["outcome"] == "negative"
+        assert d["failure_mode"] == "OVERFITTING"
+        assert d["root_direction"] == "overfitting_revision"
+        assert d["attribution_rounds"] == 3
+        assert d["delta_rel"] < 0  # 对策效果：主指标仍退化
+        # 对策（该方向最后尝试的改动）落库，供 match_experience 检索"别重试/最优对策"
+        assert d["change"] == "corner_loss.py + weight 0.1"
+
+    def test_plain_reject_not_recorded(self, tmp_path):
+        """普通 REJECT（持平/微动，无归因）仍不记录（M6 只豁免预算耗尽）。"""
+        f = tmp_path / "exp.jsonl"
+        d = learn(
+            candidate=cand(), result={"EPE": 5.6}, baseline={"EPE": 5.6},
+            decision=Decision(experiment_id="EXP-0042", decision="REJECT", reason="no_improvement"),
+            goal=goal(), registry=Registry(tmp_path / "reg"), experience_file=f,
+            diagnosis=_diag(),
+        )
+        assert d is None
+        assert load_experiences(f) == []
+
+    def test_exhaustion_reject_without_diagnosis_still_records(self, tmp_path):
+        """耗尽舍弃即使缺 diagnosis 也记录（方向丢弃事实仍沉淀；failure_mode 留 None）。"""
+        f = tmp_path / "exp.jsonl"
+        d = learn(
+            candidate=cand(), result={"EPE": 6.2}, baseline={"EPE": 5.6},
+            decision=_exhausted_decision(), goal=goal(),
+            registry=Registry(tmp_path / "reg"), experience_file=f,
+            root_direction="overfitting_revision", attribution_rounds=3,
+        )
+        assert d is not None
+        assert d["attribution_exhausted"] is True
+        assert d["failure_mode"] is None
+        assert d["root_direction"] == "overfitting_revision"
+
+    def test_exhaustion_reject_missing_primary_records(self, tmp_path):
+        """耗尽舍弃无主指标（run 失败路径）→ delta_rel=None 仍记录（负面方向可检索）。"""
+        f = tmp_path / "exp.jsonl"
+        d = learn(
+            candidate=cand(), result={}, baseline={},
+            decision=_exhausted_decision(), goal=goal(),
+            registry=Registry(tmp_path / "reg"), experience_file=f,
+            root_direction="overfitting_revision", attribution_rounds=3,
+        )
+        assert d is not None
+        assert d["attribution_exhausted"] is True
+        assert d["delta_rel"] is None
+        assert d["outcome"] == "negative"
+
+    def test_exhaustion_decision_carried_failure_mode_recovered(self, tmp_path):
+        """MEDIUM-1（code-review）：调用方只透传 REVISION_PACKAGE 决策而未传 Diagnosis 时，
+        failure_mode/root_direction 从 next_experiment 恢复，结构化检索主键不丢。"""
+        f = tmp_path / "exp.jsonl"
+        d = learn(
+            candidate=cand(), result={"EPE": 6.0}, baseline={"EPE": 5.6},
+            decision=_revision_decision(), goal=goal(),
+            registry=Registry(tmp_path / "reg"), experience_file=f,
+            diagnosis=None,  # 决策携带，无 Diagnosis 对象
+        )
+        assert d is not None
+        assert d["failure_mode"] == "OVERFITTING"
+        assert d["root_direction"] == "overfitting_revision"
+        assert d["is_revision"] is True
+
+
+class TestMatchExperienceStructured:
+    """M6: match_experience 按 failure_mode 主键结构化检索 → 最优对策排第一。"""
+
+    def _seed_overfit_pair(self, tmp_path):
+        """同一 failure_mode 两条经验：一条正面对策（改善）、一条负面（退化）。"""
+        f = tmp_path / "exp.jsonl"
+        # 正面：KEEP_AS_BEST，EPE 5.2 vs 5.6 → delta>0（最优对策）
+        learn(
+            candidate=cand(experiment_id="EXP-P", parent_run_id=None,
+                           hypothesis_block={
+                               "observation": "过拟合",
+                               "diagnosis": "过拟合：加正则",
+                               "hypothesis": "dropout 0.2 缓解过拟合",
+                               "change": "dropout 0.2",
+                               "falsification_condition": "EPE 改善<0.1",
+                           }),
+            result={"EPE": 5.2}, baseline={"EPE": 5.6},
+            decision=decision("KEEP_AS_BEST"), goal=goal(),
+            registry=Registry(tmp_path / "regP"), experience_file=f,
+            diagnosis=_diag(),
+        )
+        # 负面：ROLLBACK，EPE 6.0 vs 5.6 → delta<0（失败对策）
+        learn(
+            candidate=cand(experiment_id="EXP-N", parent_run_id=None,
+                           hypothesis_block={
+                               "observation": "过拟合",
+                               "diagnosis": "过拟合：加正则",
+                               "hypothesis": "weight decay 增大",
+                               "change": "wd 0.1",
+                               "falsification_condition": "EPE 改善<0.1",
+                           }),
+            result={"EPE": 6.0}, baseline={"EPE": 5.6},
+            decision=_revision_decision(), goal=goal(),
+            registry=Registry(tmp_path / "regN"), experience_file=f,
+            diagnosis=_diag(),
+        )
+        return f
+
+    def test_failure_mode_primary_key_filters(self, tmp_path):
+        f = tmp_path / "exp.jsonl"
+        # 同 metric 下两条经验：OVERFITTING（EXP-P）+ SEED_NOISE（EXP-S）
+        learn(
+            candidate=cand(experiment_id="EXP-P", parent_run_id=None), result={"EPE": 5.2},
+            baseline={"EPE": 5.6}, decision=decision("KEEP_AS_BEST"), goal=goal(),
+            registry=Registry(tmp_path / "regP"), experience_file=f, diagnosis=_diag(),
+        )
+        learn(
+            candidate=cand(experiment_id="EXP-S", parent_run_id=None), result={"EPE": 5.5},
+            baseline={"EPE": 5.6}, decision=decision("KEEP_AS_BEST"), goal=goal(),
+            registry=Registry(tmp_path / "regS"), experience_file=f,
+            diagnosis=_diag("SEED_NOISE", "退化在噪声带内"),
+        )
+        hits = match_experience(failure_mode="OVERFITTING", experience_file=f)
+        assert [h["experiment_id"] for h in hits] == ["EXP-P"]
+
+    def test_failure_mode_ranks_best_countermeasure_first(self, tmp_path):
+        f = self._seed_overfit_pair(tmp_path)
+        hits = match_experience(failure_mode="OVERFITTING", experience_file=f)
+        assert len(hits) == 2
+        # 最优对策（改善的正面对策）排第一；负面失败对策靠后
+        assert hits[0]["experiment_id"] == "EXP-P"
+        assert hits[0]["delta_rel"] > 0
+        assert hits[1]["experiment_id"] == "EXP-N"
+        assert hits[1]["delta_rel"] < 0
+
+    def test_failure_mode_negative_least_bad_first(self, tmp_path):
+        """全负面时按效果降序：最不差的（delta 最接近 0）在前，供"最优对策"参考。"""
+        f = tmp_path / "exp.jsonl"
+        learn(
+            candidate=cand(experiment_id="EXP-A", parent_run_id=None), result={"EPE": 5.77},
+            baseline={"EPE": 5.6}, decision=_revision_decision(), goal=goal(),
+            registry=Registry(tmp_path / "regA"), experience_file=f, diagnosis=_diag(),
+        )
+        learn(
+            candidate=cand(experiment_id="EXP-B", parent_run_id=None), result={"EPE": 6.0},
+            baseline={"EPE": 5.6}, decision=_revision_decision(), goal=goal(),
+            registry=Registry(tmp_path / "regB"), experience_file=f, diagnosis=_diag(),
+        )
+        hits = match_experience(failure_mode="OVERFITTING", experience_file=f)
+        assert len(hits) == 2
+        assert hits[0]["experiment_id"] == "EXP-A"  # delta=-0.03 > -0.07 → 排前
+        assert hits[1]["experiment_id"] == "EXP-B"
+
+    def test_failure_mode_without_metric_still_filters(self, tmp_path):
+        """failure_mode 主键检索不要求 metric（根因跨指标语义一致）。"""
+        f = self._seed_overfit_pair(tmp_path)
+        hits = match_experience(failure_mode="OVERFITTING", experience_file=f, metric=None)
+        assert len(hits) == 2
+        assert all(h["failure_mode"] == "OVERFITTING" for h in hits)
+
+    def test_without_failure_mode_preserves_old_ranking(self, tmp_path):
+        """M6 向后兼容：不传 failure_mode → 旧行为（metric 过滤 + 诊断词重叠排序）。"""
+        f = self._seed_overfit_pair(tmp_path)
+        hits = match_experience(metric="EPE", change_type="LOSS_CHANGE",
+                                diagnosis_text="过拟合 加正则", experience_file=f)
+        assert len(hits) == 2
+        assert "match_score" in hits[0]  # 旧契约保留 match_score
+
+
+class TestCliFailureMode:
+    """Round 0 CLI 结构化检索（--failure-mode）。"""
+
+    def test_cli_failure_mode_json(self, tmp_path, capsys, monkeypatch):
+        f = tmp_path / "exp.jsonl"
+        learn(
+            candidate=cand(experiment_id="EXP-P", parent_run_id=None), result={"EPE": 5.2},
+            baseline={"EPE": 5.6}, decision=decision("KEEP_AS_BEST"), goal=goal(),
+            registry=Registry(tmp_path / "regP"), experience_file=f, diagnosis=_diag(),
+        )
+        monkeypatch.setattr("orchestration.learn.default_experience_file",
+                            lambda root=None: f)
+        rc = main(["--failure-mode", "OVERFITTING", "--json"])
+        out = capsys.readouterr().out
+        assert rc == 0
+        hits = json.loads(out)
+        assert len(hits) == 1
+        assert hits[0]["failure_mode"] == "OVERFITTING"
+        assert "match_score" in hits[0]

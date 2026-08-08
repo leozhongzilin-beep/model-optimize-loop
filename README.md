@@ -131,7 +131,7 @@ Python ≥ 3.10。
 pytest
 ```
 
-257 tests 全绿即部署成功。
+389 tests 全绿即部署成功。
 
 ### 4. 配置领域仓库路径（如未使用默认布局）
 
@@ -255,7 +255,7 @@ python -m orchestration.learn --diagnose "复杂testcase边缘 EPE 差" --top-k 
 ## 测试
 
 ```powershell
-pytest          # 257 tests 全绿（M1–M13 单元 + pipeline 集成 + 回滚调度/报告/守卫）
+pytest          # 389 tests 全绿（M1–M13 单元 + pipeline 集成 + 回滚调度/报告/守卫 + 归因闭环 M1–M7）
 ```
 
 只测外部行为（喂入构造输入、断言结构化输出），不测实现细节。覆盖：schema 校验规则、decision_engine
@@ -270,11 +270,41 @@ registry lineage/无改善判定/TSV 导出、runner 命令构造与异常分类
 
 - ✅ **Phase 0**（骨架 + 守卫层 M1–M9）与 **Phase 1**（执行层 M8/M10 + Skills M11）已实现，`pytest` 全绿
 - ✅ **M12 rollback + M13 learn** 已实现并纳入测试；`/loop-start` 已注册（`.claude/commands/`）；skills 已补 frontmatter
+- ✅ **归因闭环**（PRD `attribution-iteration-loop` M1–M7）全量落地：证据信封 → 确定性归因 → REVISION_PACKAGE 对策 → 知识沉淀 → 归因呈现
 - ✅ 对真实 `codes/lithobench-main` 跑通端到端集成冒烟（preflight 8 项检查 PASS、命令构造、决策判定、中断恢复）
 - ⏳ **待运行时验证**（需 GPU / 真实训练，见 `TODO.md`）：真实 5 轮闭环、`/loop-start` kickoff 交互验证、
   Spec §33 验收（权限/恢复/上下文遗忘/决策测试）、首份 `reports/EXP-XXXX.md`
 
 ## 更新日志
+
+### V0.4（2026-08-08）
+
+PRD `attribution-iteration-loop` 归因闭环全量落地（M1–M7）。**测试 389 全绿、ruff 干净。**
+
+**证据信封 + 确定性归因（M1+M2）**
+- `metric_parser` 同时捕获每 epoch 聚合评估行 + 完整 train-loss 曲线；`evidence.py` 组装
+  `memory/evidence/<exp>.json` 信封并 registry 登记（**缺字段=信号**）
+- `diagnosis_engine.diagnose()` 纯函数按 Q18 判定表分类 5 类失败模式
+  （INSUFFICIENT_EVIDENCE / OVERFITTING / PATTERN_REGRESSION / SEED_NOISE / UNKNOWN），单标签 dominant
+
+**决策介入 + 对策闭环（M3+M4+M5）**
+- `decision_engine.evaluate()` 加 diagnosis/attribution_rounds 入参：主指标退化不再直接舍弃，按失败模式路由——
+  OVERFITTING/PATTERN_REGRESSION → `REVISION_PACKAGE` 对策包、SEED_NOISE → 补 seed 确认（不耗预算）、
+  INSUFFICIENT_EVIDENCE → 转人工、预算耗尽 → 方向舍弃
+- `state_manager` 归因预算（≤3 轮、按方向独立）；REVISION_PACKAGE 晋级 Best 加 `_beats` 守卫
+- `preflight` diagnosability 契约（每 epoch 评估 + best checkpoint）+ `instrumenter.py` AST 静态注入（语义等价）
+- REVISION_PACKAGE 生命周期：`rollback_dispatcher` 把 `next_experiment` 透传进 `active_run.json`，
+  下一轮 FORM_HYPOTHESIS 读取——E1 失败 → 归因 → E2 对策包 → 收敛或耗尽舍弃
+
+**知识沉淀（M6）**
+- `learn()` 三字段落库（failure_mode / root_direction / pattern）+ 预算耗尽负面经验带"对策+效果"
+- `match_experience` 升级为 failure_mode 主键结构化检索（最优对策第一）；CLI 加 `--failure-mode`
+
+**归因呈现（M7）**
+- `CHANGE_REPORT` 归因回填（failure_mode / root_direction / 人类可读一行归因摘要）
+- `report_channel.risk_level` 归因风险分级：REVISION_PACKAGE=low（L2 自动放行不停 loop）、
+  预算耗尽/证据不足=high（送达用户）
+- 修复 `test_m3_integration` 裸改模块级 `default_queue_file` 的测试隔离缺陷（改 `monkeypatch.setattr`）
 
 ### V0.3（2026-08-08）
 

@@ -19,6 +19,7 @@ from typing import Any
 from orchestration.schema import (
     DECISION_TYPES,
     Decision,
+    Diagnosis,
     FalsificationRule,
     ResearchGoal,
     utcnow_iso,
@@ -26,6 +27,11 @@ from orchestration.schema import (
 
 MIN_DIR = "minimize"
 MAX_DIR = "maximize"
+
+# 归因预算耗尽 → 方向舍弃（O1，Q10/Q12）的 REJECT reason 唯一契约。
+# 本常量是本模块产出、learn.py（负面经验记录）/ state_manager.py（预算归零）消费的
+# 单一权威来源（code-review M6 MEDIUM-2：禁止三处硬编码魔数字符串漂移）。
+ATTRIBUTION_EXHAUSTED_REASON = "attribution_budget_exhausted_discard"
 
 
 # --------------------------------------------------------------------------- #
@@ -179,6 +185,15 @@ def _beats(result: dict[str, float], best: dict[str, float], goal: ResearchGoal)
     return False
 
 
+def _any_secondary_improved(result: dict[str, float], baseline: dict[str, float], goal: ResearchGoal) -> bool:
+    """任一副指标相对 baseline 改善（相对变化 > 0）。Q20 REVISION_PACKAGE 晋级判据。"""
+    for s in goal.secondary_metrics:
+        r, b = result.get(s.name), baseline.get(s.name)
+        if r is not None and b is not None and relative_change(r, b, s.direction) > 0:
+            return True
+    return False
+
+
 def primary_target_reached(result: dict[str, float], goal: ResearchGoal) -> bool:
     t = goal.primary_metric.target
     if t is None:
@@ -209,6 +224,12 @@ def evaluate(
     experiment_type: str | None = None,
     risk_level: str | None = None,
     run_status: str | None = None,
+    diagnosis: Diagnosis | None = None,
+    attribution_rounds: int = 0,
+    is_revision: bool = False,
+    root_direction: str | None = None,
+    seed_noise_band: float = 0.02,
+    max_attribution_rounds: int = 3,
 ) -> Decision:
     """单轮实验决策（纯函数）。
 
@@ -222,12 +243,27 @@ def evaluate(
       single_seed  本次是否单 seed（结构改动单 seed → RUN_CONFIRMATION）
       experiment_type / risk_level  用于确认实验与晋级审查判定
       run_status  运行状态（CRASHED/TIMEOUT/OOM/NAN/INVALID → 自动 ROLLBACK）
+      diagnosis  归因引擎产出（M3 介入：仅"主指标退化"分支消费）
+      attribution_rounds  本方向已消耗的归因轮次（M3 预算，与 max_attribution_rounds 比对）
+      is_revision  本次是否为 REVISION_PACKAGE 对策实验（Q20 晋级判定前置）
+      root_direction  被归因方向标识（写入 REVISION_PACKAGE next_experiment，供 state_manager
+        按方向独立记账）。**生产调用方必须传入方向级唯一标识**（如计划方向 id / 根实验 lineage）；
+        缺省按 failure_mode 派生（`f"{fm}_revision"`）仅为直接调用提供退化默认——若两个不同方向
+        均判同一 failure_mode 且都走缺省，将共享归因预算（MEDIUM-4，调度层接线时须显式传入）。
+      seed_noise_band  主指标退化噪声带（Q20 晋级判据 & 归因门槛）
+      max_attribution_rounds  归因预算上限（Q10，默认 3）
 
-    回滚语义（grill-me 定案）：
+    回滚语义（grill-me 定案 + M3 归因介入 Q14/Q20）：
       - 运行失败 → ROLLBACK（无有效指标）
       - 主指标越过 primary_floor → ROLLBACK（绝对底线，无豁免）
       - 主指标明确恶化（相对变化 ≤ -min_improvement）且无 trade_rule 豁免 → ROLLBACK
-      - 无收益但无害（持平/微小波动/主指标改善但次指标超限）→ REJECT
+        · 带 diagnosis 时按 failure_mode 路由：OVERFITTING/PATTERN_REGRESSION（预算未满）
+          → ROLLBACK + next_experiment=REVISION_PACKAGE；SEED_NOISE → RUN_CONFIRMATION；
+          INSUFFICIENT_EVIDENCE → REQUEST_HUMAN_REVIEW；预算耗尽 → REJECT（方向舍弃 O1）；
+          UNKNOWN/无 diagnosis → 原 ROLLBACK（转 LLM 判断，不生成 revision 包）
+      - 无收益但无害（持平/微小波动）→ REJECT；REJECT 不触发归因、不生成 revision
+      - REVISION_PACKAGE 晋级（Q20）：is_revision 且主指标相对变化 > -seed_noise_band
+        且任一副指标改善 → KEEP_AS_BEST（仅限 revision）
     """
     evidence: list[str] = []
 
@@ -322,9 +358,70 @@ def evaluate(
 
     # 5) 判定
     if not accepted:
+        # M3 归因介入（Q14）：SEED_NOISE 在退化门槛前路由 —— 小回归（噪声带内）→ 补 seed 确认，
+        # 不撤销改动、不生成 revision（Q18/Q21；确认实验不消耗归因预算）。置于硬退化分支之前，
+        # 使默认配置（seed_noise_band == min_improvement）下 M2 的 SEED_NOISE 分类可达（HIGH-2）。
+        if diagnosis is not None and diagnosis.failure_mode == "SEED_NOISE" and prim_chg < 0:
+            return Decision(
+                experiment_id=experiment_id,
+                decision="RUN_CONFIRMATION",
+                reason="seed_noise_confirmation_run",
+                evidence=[*evidence, "failure_mode=SEED_NOISE", "退化在噪声带内 → 补 seed 确认"],
+                hypothesis_outcome=outcome,
+                next_experiment={"type": "CONFIRMATION_RUN", "seeds": [2026, 2027, 2028]},
+                created_at=utcnow_iso(),
+            )
         # M4 决策修正：主指标明显恶化（相对变化 ≤ -min_improvement）且无 trade_rule 豁免
         # → ROLLBACK，先于证伪 REJECT 判定（证伪 + 恶化也应回滚，不再被 REJECT 短路）。
         if prim_chg < -primary.min_improvement:
+            # M3 归因介入（Q14）：仅此分支消费 diagnosis。REJECT（持平/微动）不触发归因。
+            if diagnosis is not None:
+                fm = diagnosis.failure_mode
+                # 预算耗尽 → 方向舍弃（O1），分类命中也不再生成 revision 包
+                if attribution_rounds >= max_attribution_rounds:
+                    return Decision(
+                        experiment_id=experiment_id,
+                        decision="REJECT",
+                        reason=ATTRIBUTION_EXHAUSTED_REASON,
+                        evidence=[*evidence, f"failure_mode={fm}",
+                                  f"attribution_rounds={attribution_rounds} >= max={max_attribution_rounds}"],
+                        hypothesis_outcome=outcome,
+                        created_at=utcnow_iso(),
+                    )
+                # OVERFITTING / PATTERN_REGRESSION → 方向级对策实验包（REVISION_PACKAGE，Q8 R-B）
+                if fm in {"OVERFITTING", "PATTERN_REGRESSION"}:
+                    rev_dir = root_direction or f"{fm.lower()}_revision"
+                    return Decision(
+                        experiment_id=experiment_id,
+                        decision="ROLLBACK",
+                        reason="primary_regressed_rollback",
+                        evidence=[*evidence, f"failure_mode={fm}",
+                                  f"attribution_rounds={attribution_rounds}"],
+                        hypothesis_outcome=outcome,
+                        next_experiment={
+                            "type": "REVISION_PACKAGE",
+                            "is_revision": True,
+                            "exploratory": True,
+                            "root_direction": rev_dir,
+                            "failure_mode": fm,
+                            "attribution_round": attribution_rounds + 1,
+                            "max_attribution_rounds": max_attribution_rounds,
+                            "focus": "single_primary_hypothesis",  # Q20 对策聚焦单主假设
+                        },
+                        created_at=utcnow_iso(),
+                    )
+                # INSUFFICIENT_EVIDENCE → 方法层缺证据转人工（Q21；采集层失败由调度层自动补跑，不在此层）
+                if fm == "INSUFFICIENT_EVIDENCE":
+                    return Decision(
+                        experiment_id=experiment_id,
+                        decision="REQUEST_HUMAN_REVIEW",
+                        reason="insufficient_evidence_requires_human",
+                        evidence=[*evidence, "信封缺关键字段 → 方法层转人工"],
+                        hypothesis_outcome=outcome,
+                        next_experiment={"action": "human_review_insufficient_evidence"},
+                        created_at=utcnow_iso(),
+                    )
+                # UNKNOWN：无确定性失败模式 → 转 LLM 判断。普通 ROLLBACK，不生成 revision 包。
             return Decision(
                 experiment_id=experiment_id,
                 decision="ROLLBACK",
@@ -340,6 +437,34 @@ def evaluate(
                 reason="hypothesis_falsified",
                 evidence=evidence,
                 hypothesis_outcome="FALSIFIED",
+                created_at=utcnow_iso(),
+            )
+        # Q20：REVISION_PACKAGE 晋级（仅限 revision）——主指标未真退化（相对变化 > -噪声带）
+        # 且任一副指标改善 → 对策实验有效结果晋级 Best，不被特殊降级。
+        # HIGH-1 修复：与接受路径一致，不越过既有 best——未击败 → KEEP_AS_CANDIDATE，
+        # 避免 best_run 被主指标更差的对策结果静默覆盖。
+        # LOW-7 约定：REVISION_PACKAGE 由 Q20 定为 L2 多 seed，故本分支不重复走单 seed 确认/
+        # L3/L4 晋级审查门（风险分级与 seed 验证由策略保证，调度层接线时须落实）。
+        if is_revision and prim_chg > -seed_noise_band and _any_secondary_improved(result, baseline, goal):
+            if best is not None and not _beats(result, best, goal):
+                return Decision(
+                    experiment_id=experiment_id,
+                    decision="KEEP_AS_CANDIDATE",
+                    reason="revision_secondary_improved_within_noise_band; not_beating_best_kept_as_candidate",
+                    evidence=[*evidence, "is_revision=True",
+                              f"primary_relative={prim_chg:+.3f} > -seed_noise_band={-seed_noise_band}",
+                              "任一副指标改善", "未击败既有 best → 保留为 candidate"],
+                    hypothesis_outcome=outcome,
+                    created_at=utcnow_iso(),
+                )
+            return Decision(
+                experiment_id=experiment_id,
+                decision="KEEP_AS_BEST",
+                reason="revision_secondary_improved_within_noise_band",
+                evidence=[*evidence, "is_revision=True",
+                          f"primary_relative={prim_chg:+.3f} > -seed_noise_band={-seed_noise_band}",
+                          "任一副指标改善"],
+                hypothesis_outcome=outcome,
                 created_at=utcnow_iso(),
             )
         return Decision(
