@@ -1,6 +1,6 @@
 {
   "constitution_version": 1,
-  "immutable_manifest_hash": "de667e06fc15bbf6dc3383e8a8af1ba0af33cd17d9425b14666949a9f48ce091",
-  "evaluation_contract_hash": "d9bbb535c56f8bf1d2054bb03d39b7ac0098661af169079618a7f3245d9be635",
-  "dataset_manifest_hash": "c8d5a5065e9015e9071ec10ed4fd26e6ec85460c042e11fcd51964ef409effce"
+  "immutable_manifest_hash": "bf1e0d9933c6066a4b904d7831cfc6937b8e675f97f1e10a689232718e21a56e",
+  "evaluation_contract_hash": "71b6b5a9b8bd84cb0f47757e505122aae7babe821f89ce92a371971992e167b4",
+  "dataset_manifest_hash": "8aa88dd8caefc4c126b3983398e7ff58178b0059ab4849cc44a4f05f7ac10896"
 }

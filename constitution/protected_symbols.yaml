@@ -1,28 +1,30 @@
-# 受保护符号（符号级保护，第 2 层）
-# 文件允许修改，但下列函数/方法的源码 hash 不得变化。
-# hash 基线与首次校验时记录（registry / state 中），preflight 比对。
+# SL_ILT constitution — layer 2: symbol-level protection
+# Files may be touched, but these functions' source hashes must not change.
+# Preflight records the baseline on its first run and fails on any drift.
 version: 1
 
 protected_symbols:
+  # ---- the evaluation contract the loop is scored against
   - file: "lithobench/evaluate.py"
     symbols:
       - "evalRaw"
-      - "getTargets"
-      - "finetune"
-      - "finetuneFast"
       - "shots"
+      - "evaluate_and_report"
   - file: "lithobench/model.py"
     symbols:
       - "ModelILT.evaluate"
+      - "ModelILT.mask_for"
       - "ModelLitho.evaluate"
   - file: "lithobench/dataset.py"
     symbols:
       - "loadersILT"
       - "loadersLitho"
       - "loadersAllLitho"
+      - "getTargets"
   - file: "lithobench/train.py"
     symbols:
       - "parseArgs"
+      - "build_config"
   - file: "lithobench/test.py"
     symbols:
       - "parseArgs"
@@ -31,3 +33,24 @@ protected_symbols:
       - "Basic.run"
       - "EPEChecker.run"
       - "ShotCounter.run"
+
+  # ---- the physics: kernels, imaging and the differentiable backward pass
+  - file: "ilt/litho.py"
+    symbols:
+      - "blockmul"
+      - "aerial_image"
+      - "coherent_fields"
+      - "coherent_point_field"
+      - "_AerialFn.forward"
+      - "_AerialFn.backward"
+      - "LithoSim.forward"
+      - "LithoSim.aerial3"
+  - file: "ilt/evaluation.py"
+    symbols:
+      - "official_metrics"
+      - "epecheck_split"
+      - "boundaries"
+      - "_check"
+  - file: "ilt/holography.py"
+    symbols:
+      - "HolographicSynthesis.field_to_gray"
