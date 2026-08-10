@@ -16,9 +16,11 @@ MAX_RELEVANT_MEMORY = 3
 
 
 class ContextBuilder:
-    def __init__(self, framework_root: str | Path, domain_repo_root: str | Path | None = None):
+    def __init__(self, framework_root: str | Path, domain_repo_root: str | Path | None = None,
+                 phase_manager=None):
         self.root = Path(framework_root)
         self.domain_root = Path(domain_repo_root) if domain_repo_root else self._resolve_domain_root()
+        self.phase_manager = phase_manager
 
     def _resolve_domain_root(self) -> Path:
         try:
@@ -193,6 +195,56 @@ class ContextBuilder:
             "",
         ]
         return "\n".join(lines)
+
+    def build_phase_context(self, **kwargs) -> str:
+        """Build phase-aware context bundle.
+
+        If a PhaseManager is available, wraps the standard bundle with
+        phase-specific context: current phase, allowed/forbidden types,
+        frozen decisions, exit gate progress.  Future-phase information
+        is deterministically excluded.
+        """
+        base = self.build(**kwargs)
+        if self.phase_manager is None:
+            return base
+
+        phase_ctx = self.phase_manager.phase_context()
+        phase_section = [
+            "",
+            "# Phase Context",
+            f"- **当前阶段**: {phase_ctx['current_phase']} — {phase_ctx['phase_name']}",
+            f"- **阶段目标**:",
+        ]
+        for obj in phase_ctx.get("phase_objective", []):
+            phase_section.append(f"  - {obj}")
+        phase_section += [
+            f"- **允许实验类型**: {', '.join(phase_ctx['allowed_experiment_types'])}",
+            f"- **禁止实验类型**: {', '.join(phase_ctx.get('forbidden_experiment_types', []))}",
+            f"- **已冻结决策**: {phase_ctx.get('frozen_decisions', {})}",
+            f"- **上一阶段已确认**: {phase_ctx.get('previous_phase_confirmed', {})}",
+        ]
+        if phase_ctx.get("supporting_calibration"):
+            sc = phase_ctx["supporting_calibration"]
+            phase_section.append(
+                f"- **支持性校准**: 已启用 (max_exp={sc.get('max_experiments')}, "
+                f"params={sc.get('allowed_params')})"
+            )
+        if phase_ctx.get("exit_gate"):
+            eg = phase_ctx["exit_gate"]
+            phase_section.append(
+                f"- **Exit Gate**: req_exp={eg.get('required_experiments')}, "
+                f"req_confirm={eg.get('required_confirmations')}, "
+                f"multi_seed={eg.get('require_multi_seed')}"
+            )
+
+        # Insert phase section before the "本轮到读" section
+        marker = "## 9. 本轮到读"
+        if marker in base:
+            base = base.replace(marker, "\n".join(phase_section) + "\n\n" + marker)
+        else:
+            base += "\n".join(phase_section)
+
+        return base
 
     def write_bundle(self, markdown: str) -> str:
         path = self.root / "state" / "context_bundle.md"

@@ -18,12 +18,103 @@ from typing import Any
 
 from orchestration.schema import (
     DECISION_TYPES,
+    ConfirmRun,
     Decision,
     Diagnosis,
     FalsificationRule,
     ResearchGoal,
     utcnow_iso,
 )
+
+# --------------------------------------------------------------------------- #
+# Multi-seed confirmation gate (M4)
+# --------------------------------------------------------------------------- #
+
+
+def paired_seed_comparison(
+    candidate_metrics: dict[int, dict[str, float]],
+    incumbent_metrics: dict[int, dict[str, float]],
+    primary_metric: str,
+    direction: str = "minimize",
+) -> ConfirmRun:
+    """Compare candidate vs incumbent per-seed (paired comparison).
+
+    Returns ConfirmRun with per-seed deltas, win/loss counts, and promotion decision.
+    """
+    common_seeds = set(candidate_metrics.keys()) & set(incumbent_metrics.keys())
+    if not common_seeds:
+        return ConfirmRun(candidate_id="", incumbent_id="",
+                          paired_deltas={}, promoted=False)
+
+    deltas: dict[int, dict[str, float]] = {}
+    wins = 0
+    losses = 0
+    total_delta: dict[str, float] = {}
+
+    for seed in sorted(common_seeds):
+        c = candidate_metrics[seed]
+        i = incumbent_metrics[seed]
+        delta = {}
+        for metric in c:
+            if metric in i:
+                sign = -1 if direction == "minimize" else 1
+                delta[metric] = sign * (c[metric] - i[metric])  # positive = improvement
+        deltas[seed] = delta
+        if primary_metric in delta:
+            if delta[primary_metric] > 0:
+                wins += 1
+            else:
+                losses += 1
+
+    # Aggregate mean deltas
+    all_metrics = set()
+    for d in deltas.values():
+        all_metrics.update(d.keys())
+    for m in all_metrics:
+        vals = [d[m] for d in deltas.values() if m in d]
+        if vals:
+            total_delta[m] = sum(vals) / len(vals)
+
+    promoted = wins > losses and wins >= 2  # need majority win with >=2 seeds
+
+    return ConfirmRun(
+        candidate_id="",
+        incumbent_id="",
+        seeds=list(common_seeds),
+        paired_deltas=deltas,
+        mean_delta=total_delta,
+        win_count=wins,
+        loss_count=losses,
+        promoted=promoted,
+    )
+
+
+def should_require_confirmation(
+    experiment_type: str,
+    risk_level: str,
+    single_seed: bool,
+    existing_seed_count: int = 1,
+) -> bool:
+    """Determine whether a KEEP candidate requires multi-seed confirmation.
+
+    Returns True if the experiment needs additional seed verification before
+    being promoted to KEEP_AS_BEST.
+
+    Rules:
+    - Single-seed structural changes (ARCH, LOSS, TRAINING) ALWAYS require confirmation
+    - Single-seed HPO that would become Best requires confirmation (>= 3 seeds)
+    - Already multi-seed (>= 3) is exempt
+    """
+    if not single_seed:
+        return False
+    if existing_seed_count >= 3:
+        return False
+    if experiment_type in ("ARCHITECTURE_CHANGE", "LOSS_CHANGE",
+                           "TRAINING_STRATEGY_CHANGE"):
+        return True
+    if experiment_type == "HYPERPARAMETER_SEARCH":
+        return existing_seed_count < 3
+    return False
 
 MIN_DIR = "minimize"
 MAX_DIR = "maximize"

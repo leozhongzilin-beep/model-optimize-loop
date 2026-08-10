@@ -390,7 +390,11 @@ class BestRun(BaseModel):
 class ResearchState(BaseModel):
     goal_id: str
     status: Literal["ACTIVE", "PAUSED", "TERMINATED", "COMPLETED"] = "ACTIVE"
+    current_phase: str = "P0"
     best_run: BestRun | None = None
+    best_single_observation: BestRun | None = None  # single-seed best (may be lucky)
+    confirmed_best: BestRunV2 | None = None  # multi-seed confirmed
+    final_best: BestRunV2 | None = None  # final verified best
     baseline_run: str | None = None
     current_experiment_id: str | None = None
     iterations_used: int = Field(default=0, ge=0)
@@ -422,6 +426,144 @@ class PermissionEnvelope(BaseModel):
     metric_policy: dict[str, Any] = Field(default_factory=dict)
     active_risk_level: str | None = None
     source_layers: list[str] = Field(default_factory=list)
+
+
+# --------------------------------------------------------------------------- #
+# Phase System — Research Plan & Phase Manager (M4)
+# --------------------------------------------------------------------------- #
+
+PHASE_IDS = ["P0", "P1", "P2", "P3", "P4", "P5"]
+PHASE_NAMES = {
+    "P0": "Diagnosis & Baseline",
+    "P1": "Architecture Optimization",
+    "P2": "Training Strategy",
+    "P3": "Loss Design",
+    "P4": "Hyperparameter Optimization",
+    "P5": "Robustness & Final Verification",
+}
+PHASE_ORDER = {pid: i for i, pid in enumerate(PHASE_IDS)}
+
+# Each phase defines which experiment types are ALLOWED.
+# Anything not in allowed is forbidden (hard constraint).
+PHASE_ALLOWED_TYPES: dict[str, set[str]] = {
+    "P0": {"BASELINE_REPRODUCTION", "REPRODUCIBILITY_CHECK", "ABLATION",
+           "BUG_FIX", "RESOURCE_OPTIMIZATION"},
+    "P1": {"ARCHITECTURE_CHANGE", "ABLATION", "CONFIRMATION_RUN",
+           "BUG_FIX", "RESOURCE_OPTIMIZATION"},
+    "P2": {"TRAINING_STRATEGY_CHANGE", "ABLATION", "CONFIRMATION_RUN",
+           "BUG_FIX", "RESOURCE_OPTIMIZATION"},
+    "P3": {"LOSS_CHANGE", "ABLATION", "CONFIRMATION_RUN",
+           "BUG_FIX", "RESOURCE_OPTIMIZATION"},
+    "P4": {"HYPERPARAMETER_SEARCH", "ABLATION", "CONFIRMATION_RUN",
+           "BUG_FIX", "RESOURCE_OPTIMIZATION"},
+    "P5": {"CONFIRMATION_RUN", "REPRODUCIBILITY_CHECK",
+           "BUG_FIX", "RESOURCE_OPTIMIZATION"},
+}
+
+# Supporting calibration: limited parameter tuning allowed for fair comparison.
+# Only active in P1, P2, P3.  Experiments must be tagged SUPPORTING_CALIBRATION.
+SUPPORTING_CALIBRATION_SCOPE: dict[str, dict] = {
+    "P1": {"max_experiments": 6, "allowed_params": ["stage3.lr"],
+           "lr_values": [1e-4, 2e-4, 3e-4]},
+    "P2": {"max_experiments": 4, "allowed_params": ["stage3.lr", "stage3.epochs"]},
+    "P3": {"max_experiments": 4, "allowed_params": ["stage3.lr"]},
+}
+
+PHASE_FROZEN_DECISIONS: dict[str, list[str]] = {
+    "P1": [],        # Architecture phase freezes nothing from P0 except baseline
+    "P2": ["architecture"],  # Freeze architecture after P1
+    "P3": ["architecture", "training_protocol"],  # Freeze arch + training
+    "P4": ["architecture", "training_protocol", "loss_formulation"],
+    "P5": ["architecture", "training_protocol", "loss_formulation",
+           "hyperparameters"],
+}
+
+
+class PhaseGate(BaseModel):
+    """Exit gate for a research phase — must all be satisfied."""
+    phase: str
+    required_experiments: int = Field(default=3, ge=1)
+    required_confirmations: int = Field(default=1, ge=0)
+    require_multi_seed: bool = False
+    no_improvement_rounds: int = Field(default=2, ge=0)
+    require_report: bool = True
+    reviewer_approval: bool = False
+    unresolved_hypotheses_max: int = Field(default=0, ge=0)
+
+
+class PhaseConfig(BaseModel):
+    """Configuration for one research phase."""
+    id: str  # P0-P5
+    name: str
+    objective: list[str] = Field(default_factory=list)
+    allowed_types: list[str] = Field(default_factory=list)
+    forbidden_types: list[str] = Field(default_factory=list)
+    frozen_decisions: list[str] = Field(default_factory=list)
+    supporting_calibration: dict | None = None
+    exit_gate: PhaseGate | None = None
+
+
+class ResearchPlan(BaseModel):
+    """Global research plan — the master state machine.
+
+    Persisted as state/research_plan.yaml.  The phase_manager reads this to
+    determine current phase, permissions, and exit conditions.
+    """
+    version: int = 1
+    plan_id: str
+    current_phase: str = "P0"
+    domain: str = "ai_ilt"
+    created_at: str | None = None
+    updated_at: str | None = None
+    phases: list[PhaseConfig] = Field(default_factory=list)
+    phase_history: list[dict[str, Any]] = Field(default_factory=list)
+    reopen_log: list[dict[str, Any]] = Field(default_factory=list)
+    frozen_artifacts: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _check_phases(self) -> "ResearchPlan":
+        ids = [p.id for p in self.phases]
+        if len(ids) != len(set(ids)):
+            raise ValueError("phase ids 不得重复")
+        if self.current_phase not in ids and ids:
+            raise ValueError(f"current_phase {self.current_phase} 不在 phases 中")
+        return self
+
+
+# Augment BestRun to distinguish single-seed observation vs confirmed best
+class BestRunV2(BestRun):
+    confidence: Literal["single_observation", "confirmed", "final"] = "single_observation"
+    seed_count: int = Field(default=1, ge=1)
+    mean_metrics: dict[str, float] = Field(default_factory=dict)
+    std_metrics: dict[str, float] = Field(default_factory=dict)
+    seed_ids: list[str] = Field(default_factory=list)
+
+
+class ConfirmRun(BaseModel):
+    """Multi-seed confirmation result."""
+    candidate_id: str
+    incumbent_id: str | None = None
+    seeds: list[int] = Field(default_factory=list)
+    paired_deltas: dict[int, dict[str, float]] = Field(default_factory=dict)
+    mean_delta: dict[str, float] = Field(default_factory=dict)
+    win_count: int = 0
+    loss_count: int = 0
+    promoted: bool = False
+
+
+# --------------------------------------------------------------------------- #
+# Experience Outcome (M4 — negative results are knowledge)
+# --------------------------------------------------------------------------- #
+
+EXPERIENCE_OUTCOMES = [
+    "positive", "negative", "neutral", "invalid",
+    "resource_failure", "inconclusive",
+]
+
+ExperienceOutcome = Literal[
+    "positive", "negative", "neutral", "invalid",
+    "resource_failure", "inconclusive",
+]
 
 
 # --------------------------------------------------------------------------- #

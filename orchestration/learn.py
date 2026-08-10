@@ -106,10 +106,10 @@ def learn(
     """
     is_reject = decision.decision == "REJECT"
     exhausted = is_reject and decision.reason == ATTRIBUTION_EXHAUSTED_REASON
-    if is_reject and not exhausted:
-        return None  # 普通 REJECT（持平/微小波动/证伪但无害）不记录
+    # M4: REJECT experiments are recorded as negative knowledge
+    # (preventing the system from re-exploring failed directions)
     if decision.decision == "REQUEST_HUMAN_REVIEW":
-        return None
+        return None  # unverified results don't pollute experience pool
 
     is_rollback = decision.decision == "ROLLBACK"
 
@@ -136,7 +136,25 @@ def learn(
     # 方向语义（未改善=negative）与处置语义（已回滚/已耗尽）分两轴建模：
     # outcome 沿用 negative；rolled_back 标记"该方向已被撤销"；attribution_exhausted 标记
     # "归因预算耗尽被舍弃"（O1）——两者都是负面经验，供 match_experience 检索"别重试"。
-    outcome = "negative" if (is_rollback or exhausted) else ("positive" if delta > 0 else "negative")
+    # run_ok: whether primary metric is available
+    run_ok = prim_r is not None
+
+    if is_rollback:
+        outcome = "invalid" if not run_ok else (
+            "resource_failure" if (decision.reason and "OOM" in str(decision.reason))
+            else "negative"
+        )
+    elif exhausted:
+        outcome = "negative"
+    elif is_reject:
+        # REJECT with valid metrics = reliable negative evidence
+        outcome = "negative" if run_ok else "inconclusive"
+    elif delta is not None and delta > 0:
+        outcome = "positive"
+    elif delta is not None and delta <= 0:
+        outcome = "negative"
+    else:
+        outcome = "inconclusive"
 
     # M6 三字段（Q12）：failure_mode 主键 / root_direction / pattern。
     # 优先级：显式入参 > 决策携带（REVISION_PACKAGE next_experiment 内嵌 failure_mode/root_direction）
