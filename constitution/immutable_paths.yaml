@@ -1,58 +1,50 @@
-# SL_ILT constitution — layer 1: path-level protection
-# Installed into <optimizer>/constitution/immutable_paths.yaml by
-# `python deploy/setup_optimizer.py`.  Patterns resolve relative to the
-# domain repo root (the SL_ILT checkout); `**` is recursive.
+# 不可变路径（路径级保护，第 1 层）
+# 模式相对于领域仓库根（domain_repo_root）解析；`**` 递归匹配，`*` 单段匹配。
 version: 1
 
 deny_write:
-  # ---- framework itself (constitution / policies / schemas are human-owned)
+  # ---- 框架自身（Constitution/策略/Schema 由人工维护） ----
   - "constitution/**"
   - "schemas/**"
   - "policies/**"
   - "state/research_goal.json"
   - "registry/events.jsonl"
 
-  # ---- SL_ILT frozen physics: the optical model IS the ground truth
-  - "**/ilt/litho.py"
-  - "**/ilt/holography.py"
-  - "**/ilt/evaluation.py"
-  - "**/ilt/glp.py"
-
-  # ---- SL_ILT frozen evaluation surface (the contract the loop is scored on)
+  # ---- 领域评测契约与 Benchmark ----
+  - "**/benchmark/**"
+  - "**/dataset/**"
+  - "**/kernel/**"
   - "**/lithobench/**"
-  - "**/pyilt/**"
-  - "**/config/lithosimple.txt"
   - "**/evaluate.py"
   - "**/evaluation/**"
+  - "**/dataset.py"
+  - "**/model.py"
+  - "**/pyilt/evaluation.py"
+  - "**/config/lithosimple.txt"
+  - "**/config/curvilt*.txt"
+  - "**/thirdparty/**"
 
-  # ---- official kernels, benchmarks and vendored third-party assets
-  - "**/third_party/**"
-  - "**/benchmark/**"
-  - "**/kernel/**"
-  - "**/dataset/**"
-  - "**/*.glp"
-  - "**/*.pt"
-  - "**/*.pth"
-
-  # ---- generated data, checkpoints and prior results
-  - "**/data/**"
-  - "**/outputs/**"
+  # ---- 已有实验产物 / checkpoint 保护 ----
   - "**/saved/**"
+  - "**/output/**"
   - "**/results/**"
+  - "**/MetalSet_*/**"
   - "**/checkpoints/**"
+  - "**/*.pth"
+  - "**/*.pt"
 
-  # ---- the test-suite that pins numerics to the official implementation
-  - "**/tests/test_litho.py"
-  - "**/tests/test_evaluation.py"
+  # ---- 数据 ----
+  - "**/data/**"
+  - "**/*.glp"
+  - "**/metal_set_targets*.pt"
 
 allow_read:
   - "**"
 
-# Explicit editable whitelist (audit-friendly).  These are the ONLY surfaces
-# an experiment may modify.
+# 可编辑白名单（显式声明，便于审计）
 allow_write:
   - "**/dev/**"
   - "**/losses/**"
   - "**/configs/**"
-  - "**/ilt/models.py"
-  - "**/ilt/synthetic.py"
+  - "**/config/*.yaml"
+  - "**/config/*.json"

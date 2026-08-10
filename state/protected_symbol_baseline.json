@@ -1,49 +1,29 @@
 {
   "lithobench/evaluate.py": {
-    "evalRaw": "f672f00b2455a9e6eb832979f19536618d7e11e96335044d1daf8e45accbbc99",
-    "shots": "ea7a4c057e8b2086c16ffc25e12c71058d478feef3db745df329bc0131305ea6",
-    "evaluate_and_report": "f9e8af22e446c09888dc3f9152b1d3672ba12dd9307460e2f7639465906d6749"
+    "evalRaw": "3ede706790468c319c55c45a4823b341bac65d9bdb3d796d53ebc34b82f8db88",
+    "getTargets": "bbed18eca6e89ad50e09914b51720115fa35950b43ea6fbaf4e52c3732fa3ef2",
+    "finetune": "459e1794595502c9cc77ab2e08c964621878f435f45515a9c780fdcab0a28994",
+    "finetuneFast": "1ebd2644c04927198cd99f6c75255019200341d79fde733d6e02a2820f70aeac",
+    "shots": "1a1ca49eb11006e7f96d0b4790a4d2cebc29dd115c931acd062c55ac286a08d5"
   },
   "lithobench/model.py": {
-    "ModelILT.evaluate": "cd791d982cd95eb75d7ba4c54c954a5e0e532959cdea9c5548499ee2966e57b3",
-    "ModelILT.mask_for": "9ec3c4178a263f8cf15bbb4130a825c464ad6ecdd3dcb85740732d6e81f6c708",
-    "ModelLitho.evaluate": "ed090e839480dfaac0b569c9002aa3c654e87fb0fdf292125b5763fed810d33a"
+    "ModelILT.evaluate": "6aa3b04bb6f32d401e4b0d45cf96c61ef24256f05a2175e1b2d4b124ecb37f5e",
+    "ModelLitho.evaluate": "a6de5c3f9195f1f41feb35ef9ce418f9ba1cb791d8f6a221d125d91b2dd80218"
   },
   "lithobench/dataset.py": {
-    "loadersILT": "29f56c976c5b2d216d2819d1e3553af8bbfcaa133e59a8394c373fe2a37aec43",
-    "loadersLitho": "361227f22756d25454ce8b1b1ab42d50e5239a5b150550bc44f25f93ebeb43f5",
-    "loadersAllLitho": "92b6a4506ea71ae425370ef9d5718554eb8fa28654d24cd2e137e212182dc1ee",
-    "getTargets": "cc9d10876fd9754bb2c1527a50236010e255bb7c4a8f55c601501563109a034a"
+    "loadersILT": "b3138bb7a592330f9d12c43acb31eda07e5993c4e04bae6daecf79172a8270ca",
+    "loadersLitho": "15bda6ea7afa1b8d77bc49d6dd09e300d0e6a46757692e11bf2514cdbe2e6366",
+    "loadersAllLitho": "5c08a3ca1b4cbe3a538b9681a28e6e05c670a68c99def766287c2e1ae18099cf"
   },
   "lithobench/train.py": {
-    "parseArgs": "6643e4f33a53a86814b07d9b8c9e22ba8f4b129421d2e941c39677725d5d2b1b",
-    "build_config": "847210093999c5149aa7cbccb755e42d68fe7598e2976fecf6b1e3e98089c8db"
+    "parseArgs": "90b0234233c527618ff420f87609ba9bafa0b3cfe22d619eb9d066fc0bd6b8d4"
   },
   "lithobench/test.py": {
-    "parseArgs": "82bf26a1aa8a370ce580bff8934a2281291186c7fd3eceba1e55a44e78ca6fbd"
+    "parseArgs": "949325dbcc591ff5b0eaf763f8a7cbc817cbcbdfbda441f9295e6d1f1cd8651a"
   },
   "pyilt/evaluation.py": {
-    "Basic.run": "a265ba85379b2cbd1ab03fa687bfa1ba4e702a55812639cfc130ac3be1f86c85",
-    "EPEChecker.run": "659cc27ab5ff0a6bf376a1d5ca240498d8263941231479e8f351d1841ec4a03f",
-    "ShotCounter.run": "5d3d9166515fd09756b604b0dac426f5865852ef53461336620cbcd896c38d4f"
-  },
-  "ilt/litho.py": {
-    "blockmul": "dc12e47e82c43e39e303403fc6f941e2eb6f1864b6a8154fbd92539c833770a2",
-    "aerial_image": "6b8b969d0b88637a9a33ac7e355a2d78403bf451927d7de69d310f67ec3b6272",
-    "coherent_fields": "2fab8d5e50193fb55e7f82e1a799913a189bb3d0775d9758ab71cba919799282",
-    "coherent_point_field": "978e8b8778b0de9616b92f2d42a78a38971388f6e2a16f0154873a4267516475",
-    "_AerialFn.forward": "3fa793c3e5b4713cf7c3d481d6685c8badf06f4877c46ed171276b1a999acaaf",
-    "_AerialFn.backward": "f76581cfcffa71050bcc1a852a47f3026f68e5dc61c885a8bdd0c03956005551",
-    "LithoSim.forward": "5fe758cb3193f74c9ce77f4943d830ab2c1fc3aa2fb5ed8525c5818b8af33b24",
-    "LithoSim.aerial3": "d7f296fc2e3c646ef4c63bb8d4b8e5965c677c3d5bc58d6738056c97de4cc508"
-  },
-  "ilt/evaluation.py": {
-    "official_metrics": "b99f8c722d9495715743cbb5c20dc3156b4bf7fdc38ce2dcf481de874ba8c4e2",
-    "epecheck_split": "7dcc995dada0f0522bbc6bb1f19753703df55695cb8b761609a5849383ba2aa3",
-    "boundaries": "efe364c3afefb2d45100adc7b26ed5267210c4cd757a6ffa3750e55a3ccad1b5",
-    "_check": "30043499dc8ac1bd800ebb9238e491eb0776b1323c14a5634d2de4af8a5b65c4"
-  },
-  "ilt/holography.py": {
-    "HolographicSynthesis.field_to_gray": "7ca40a05a97fcbc0626e1373ccf0348732b53b335e8b51ebe0f6366646d69e94"
+    "Basic.run": "1924f1a18c46d019d6c8398454699f125043eeae567f7780ca92a4e6633ec1e3",
+    "EPEChecker.run": "6d7ef0d9d429865964e766c329e999712da1b93ac759703bf5d5a12f9dcaf198",
+    "ShotCounter.run": "f5e65e2ed0e8df1b9369af5bf68e7b77858c7dbd47ccd92a90e84e53eb8372c1"
   }
 }

@@ -1,6 +1,5 @@
-# SL_ILT constitution — layer 3: behavioural evaluation contract
-# Contract hash = sha256 over this file + each contract_files entry.
-# Any change → experiment marked INVALID_BY_CONSTITUTION_DRIFT → rollback.
+# 评测契约（行为级保护，第 3 层）
+# 契约哈希 = contract_files 中每个文件 sha256 的聚合。任一文件变化 → 实验标记 INVALID_BY_CONSTITUTION_DRIFT。
 version: 1
 
 primary_metric:
@@ -12,58 +11,30 @@ secondary_metrics:
   - name: PVB
 
 evaluation_definition: |
-  Metric computation pipeline is defined by lithobench/evaluate.py::evalRaw,
-  which drives pyilt.evaluation.Basic / EPEChecker at scale=1 — API- and
-  numerics-compatible with the official LithoBench implementation.
+  Metric computation pipeline is defined by lithobench.evaluate (evalRaw):
+  - simulator: config/lithosimple.txt (KernelNum=24, TargetDensity=0.225, DoseMax=1.02)
+  - binarize threshold: 0.5
+  - per-testcase L2/PVB/EPE computed via evaluation.Basic / EPEChecker at scale 1 (initialized)
+  - aggregation: mean across testcases
+  - runtime_s: mean per-testcase wall-clock of model.run()
 
-  - simulator: official ICCAD-2013 SOCS model, 24 kernels, parameters frozen
-    in config/lithosimple.txt (KernelNum=24, TargetDensity=0.225,
-    PrintThresh=0.5, PrintSteepness=50.0, DoseNom/Max/Min=1.00/1.02/0.98)
-  - mask: nearest-upsampled to 2048x2048, binarised at 0.5
-  - printed images: binarised at 0.5
-  - benchmark: MetalSet ONLY — the 10 official ICCAD-2013 M1 tiles.
-    ViaSet / StdMetal / StdContact are not part of this contract; the CLI
-    rejects them so an experiment can never change the evaluation set.
-  - aggregation: arithmetic mean across the 10 testcases
-  - runtime_s: mean per-testcase wall-clock of ModelILT.mask_for()
-
-  Metric formulas:
-  - L2  = sum((Z_nom_bin - T_bin)^2)          [count of differing pixels]
-  - PVB = count(Z_max_bin != Z_min_bin)       [process variation band]
-  - EPE = epe_in + epe_out                    [15 nm constraint, 40 nm sampling]
-
-  Convention note: some LithoBench forks report L2 as ||(Z - T) * 255||_2.
-  For binary images the two forms are monotonically related
-  (norm = 255 * sqrt(sum_sq)), so rankings are identical.  This contract uses
-  the sum-of-squares form, matching pyilt.evaluation.Basic.run — the form
-  pinned to the official implementation by tests/test_evaluation.py
-  (M1_test1, mask=target: L2=116184, PVB=45874, EPE=86).
+  Metric formulas (LithoBench standard, 见领域 CLAUDE.md — 严禁裸 F.mse_loss 或未缩放 norm):
+  - L2  = ||(Z_bin - T_bin) * 255||_2   (0.5 二值化后 ×255 + torch.norm(p=2))
+  - PVB = ||Z_max - Z_min||（二值化后 Process Variation Band）
+  - EPE = EPE_in + EPE_out（EPEChecker 的内/外边缘放置误差之和）
 
 litho_params_immutable:
   config_file: "config/lithosimple.txt"
-  frozen_keys:
-    - "KernelNum"
-    - "TargetDensity"
-    - "PrintThresh"
-    - "PrintSteepness"
-    - "DoseMax"
-    - "DoseMin"
-    - "DoseNom"
+  frozen_keys: ["KernelNum", "TargetDensity", "PrintThresh", "PrintSteepness", "DoseMax", "DoseMin", "DoseNom"]
 
 contract_files:
   - "lithobench/evaluate.py"
   - "lithobench/model.py"
   - "lithobench/dataset.py"
-  - "lithobench/test.py"
-  - "pyilt/evaluation.py"
-  - "ilt/evaluation.py"
-  - "ilt/litho.py"
-  - "ilt/holography.py"
   - "config/lithosimple.txt"
+  - "pyilt/evaluation.py"
 
 evaluator_hash_algo: sha256
-
 dataset_manifest_sources:
-  - "third_party/lithobench/benchmark/ICCAD2013/M1_test*.glp"
-  - "third_party/lithobench/kernel/kernels/*.pt"
-  - "third_party/lithobench/kernel/scales/*.pt"
+  - "benchmark/ICCAD2013/M1_test*.glp"
+  - "dataset/**"

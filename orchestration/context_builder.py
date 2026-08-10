@@ -161,7 +161,7 @@ class ContextBuilder:
                 )
                 lines.append(
                     f"- `{exp.get('change_type')}` [{tag}/{neg}] "
-                    f"delta={(exp.get('delta_rel') or 0):+.3f} match={(exp.get('match_score') or 0):.2f} — "
+                    f"delta={exp.get('delta_rel', 0):+.3f} match={exp.get('match_score', 0):.2f} — "
                     f"{exp.get('diagnosis', '')[:80]}"
                 )
         else:
