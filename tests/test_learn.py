@@ -72,16 +72,15 @@ class TestRecordTriggers:
         assert d["change_type"] == "LOSS_CHANGE"
         assert d["diagnosis"] == "corner EPE 高，损失对边界惩罚不足"
 
-    def test_reject_now_recorded_as_negative(self, tmp_path):
-        """M4: REJECT with valid metrics is now recorded as negative evidence."""
+    def test_reject_not_recorded(self, tmp_path):
         f = tmp_path / "exp.jsonl"
         d = learn(
             candidate=cand(), result={"EPE": 5.6}, baseline={"EPE": 5.6},
             decision=decision("REJECT"), goal=goal(),
             registry=Registry(tmp_path / "reg"), experience_file=f,
         )
-        assert d is not None
-        assert d["outcome"] == "negative"
+        assert d is None
+        assert load_experiences(f) == []
 
     def test_human_review_not_recorded(self, tmp_path):
         # 待人工审查的未验证结果不记录（L3/L4 晋级待审 / 指标改善但假设证伪）——
@@ -402,8 +401,8 @@ class TestLearnAttributionFields:
         # 对策（该方向最后尝试的改动）落库，供 match_experience 检索"别重试/最优对策"
         assert d["change"] == "corner_loss.py + weight 0.1"
 
-    def test_plain_reject_now_recorded(self, tmp_path):
-        """M4: all REJECT with valid metrics are recorded as negative evidence."""
+    def test_plain_reject_not_recorded(self, tmp_path):
+        """普通 REJECT（持平/微动，无归因）仍不记录（M6 只豁免预算耗尽）。"""
         f = tmp_path / "exp.jsonl"
         d = learn(
             candidate=cand(), result={"EPE": 5.6}, baseline={"EPE": 5.6},
@@ -411,8 +410,8 @@ class TestLearnAttributionFields:
             goal=goal(), registry=Registry(tmp_path / "reg"), experience_file=f,
             diagnosis=_diag(),
         )
-        assert d is not None
-        assert d["outcome"] == "negative"
+        assert d is None
+        assert load_experiences(f) == []
 
     def test_exhaustion_reject_without_diagnosis_still_records(self, tmp_path):
         """耗尽舍弃即使缺 diagnosis 也记录（方向丢弃事实仍沉淀；failure_mode 留 None）。"""
