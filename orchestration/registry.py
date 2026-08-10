@@ -30,6 +30,11 @@ CREATE TABLE IF NOT EXISTS experiments (
     seed INTEGER,
     single_seed INTEGER DEFAULT 0,
     constitution_version TEXT,
+    plan_id TEXT,
+    plan_version INTEGER,
+    stage_id TEXT,
+    direction_id TEXT,
+    candidate_id TEXT,
     created_at TEXT,
     completed_at TEXT
 );
@@ -68,6 +73,14 @@ CREATE TABLE IF NOT EXISTS resource_usage (
     runtime_s REAL,
     energy_optional REAL
 );
+CREATE TABLE IF NOT EXISTS strategic_reviews (
+    review_id TEXT PRIMARY KEY, plan_id TEXT, plan_version INTEGER,
+    trigger TEXT, payload TEXT, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS plan_revisions (
+    proposal_id TEXT PRIMARY KEY, plan_id TEXT, from_version INTEGER,
+    to_version INTEGER, status TEXT, payload TEXT, created_at TEXT
+);
 """
 
 
@@ -88,7 +101,17 @@ class Registry:
         self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(_SCHEMA)
+        self._migrate()
         self.conn.commit()
+
+    def _migrate(self) -> None:
+        columns = {row[1] for row in self.conn.execute("PRAGMA table_info(experiments)")}
+        for name, kind in {
+            "plan_id": "TEXT", "plan_version": "INTEGER", "stage_id": "TEXT",
+            "direction_id": "TEXT", "candidate_id": "TEXT",
+        }.items():
+            if name not in columns:
+                self.conn.execute(f"ALTER TABLE experiments ADD COLUMN {name} {kind}")
 
     # ------------------------------------------------------------------ #
     # 审计事件（append-only）
@@ -118,8 +141,9 @@ class Registry:
             self.conn.execute(
                 """INSERT OR REPLACE INTO experiments
                    (experiment_id, parent_id, goal_id, type, status, hypothesis, branch, `commit`,
-                    workspace, config, seed, single_seed, constitution_version, created_at, completed_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    workspace, config, seed, single_seed, constitution_version,
+                    plan_id, plan_version, stage_id, direction_id, candidate_id, created_at, completed_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     record.experiment_id,
                     record.parent_id,
@@ -134,11 +158,54 @@ class Registry:
                     record.seed,
                     int(record.single_seed),
                     record.constitution_version,
+                    record.plan_id,
+                    record.plan_version,
+                    record.stage_id,
+                    record.direction_id,
+                    record.candidate_id,
                     record.created_at,
                     record.completed_at,
                 ),
             )
             self.conn.commit()
+
+    def insert_strategic_review(self, review: Any) -> None:
+        payload = review.model_dump(mode="json")
+        with self._lock:
+            self.conn.execute(
+                "INSERT OR REPLACE INTO strategic_reviews VALUES (?,?,?,?,?,?)",
+                (review.review_id, review.plan_id, review.plan_version, review.trigger,
+                 json.dumps(payload, ensure_ascii=False), review.created_at),
+            )
+            self.conn.commit()
+
+    def insert_plan_revision(self, proposal: Any, *, to_version: int | None, status: str) -> None:
+        payload = proposal.model_dump(mode="json")
+        with self._lock:
+            self.conn.execute(
+                "INSERT OR REPLACE INTO plan_revisions VALUES (?,?,?,?,?,?,?)",
+                (proposal.proposal_id, proposal.plan_id, proposal.from_version, to_version,
+                 status, json.dumps(payload, ensure_ascii=False), proposal.created_at),
+            )
+            self.conn.commit()
+
+    def planning_experiments(self, plan_id: str, since_review_id: str | None = None) -> list[dict]:
+        """Return review-ready rows with metrics, decision and resource usage."""
+        rows = self.conn.execute(
+            "SELECT * FROM experiments WHERE plan_id=? ORDER BY COALESCE(created_at,'')", (plan_id,)
+        ).fetchall()
+        result: list[dict] = []
+        for row in rows:
+            item = dict(row)
+            item["metrics"] = self.get_metrics(item["experiment_id"])
+            decisions = self.decision_history(item["experiment_id"])
+            item["decision"] = decisions[-1]["decision"] if decisions else None
+            usage = self.conn.execute(
+                "SELECT gpu_hours FROM resource_usage WHERE experiment_id=?", (item["experiment_id"],)
+            ).fetchone()
+            item["gpu_hours"] = usage["gpu_hours"] if usage else 0.0
+            result.append(item)
+        return result
 
     def insert_metrics(
         self,

@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from orchestration._common import load_json, load_yaml
-from orchestration.schema import ResearchGoal, ResearchState
+from orchestration.schema import ResearchGoal, ResearchPlan, ResearchState, StrategicReviewReport
 
 MAX_RECENT_EXPERIMENTS = 5
 MAX_RELEVANT_MEMORY = 3
@@ -74,6 +74,8 @@ class ContextBuilder:
         code_structure: str | None = None,
         resource_status: dict | None = None,
         current_skill: str = "experiment",
+        research_plan: ResearchPlan | None = None,
+        last_strategic_review: StrategicReviewReport | None = None,
     ) -> str:
         """渲染最小上下文 bundle（markdown）。
 
@@ -192,6 +194,22 @@ class ContextBuilder:
             "- 按需补充（仅当 bundle 缺失关键字段时）：`state/research_goal.json` / `state/research_state.json` / 生效 policy",
             "",
         ]
+        if research_plan is not None:
+            ordered = sorted(research_plan.directions, key=lambda d: (-d.priority_score, d.direction_id))
+            lines += [
+                "",
+                "## 10. Strategic Research Plan",
+                f"- plan: `{research_plan.plan_id}` v{research_plan.version} status={research_plan.status}",
+                f"- stage: `{research_plan.current_stage_id}` direction: `{research_plan.current_direction_id}`",
+                "- direction priority: " + ", ".join(
+                    f"{d.direction_id}={d.priority_score:.2f}({d.status})" for d in ordered
+                ),
+            ]
+            if last_strategic_review is not None:
+                lines.append(
+                    f"- last review: `{last_strategic_review.review_id}` trigger={last_strategic_review.trigger} "
+                    f"confidence={last_strategic_review.confidence:.2f}"
+                )
         return "\n".join(lines)
 
     def write_bundle(self, markdown: str) -> str:

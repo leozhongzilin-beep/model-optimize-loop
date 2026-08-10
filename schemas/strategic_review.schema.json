@@ -1,0 +1,191 @@
+{
+  "$defs": {
+    "DirectionReviewSummary": {
+      "properties": {
+        "direction_id": {
+          "title": "Direction Id",
+          "type": "string"
+        },
+        "experiments": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Experiments",
+          "type": "integer"
+        },
+        "successes": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Successes",
+          "type": "integer"
+        },
+        "failures": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Failures",
+          "type": "integer"
+        },
+        "success_rate": {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Success Rate",
+          "type": "number"
+        },
+        "primary_delta_mean": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Primary Delta Mean"
+        },
+        "gpu_hours": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Gpu Hours",
+          "type": "number"
+        },
+        "recommendation": {
+          "default": "KEEP",
+          "enum": [
+            "PROMOTE",
+            "KEEP",
+            "DEPRIORITIZE",
+            "PAUSE",
+            "EXHAUST",
+            "CONFIRM"
+          ],
+          "title": "Recommendation",
+          "type": "string"
+        },
+        "evidence": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence",
+          "type": "array"
+        }
+      },
+      "required": [
+        "direction_id"
+      ],
+      "title": "DirectionReviewSummary",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "review_id": {
+      "title": "Review Id",
+      "type": "string"
+    },
+    "plan_id": {
+      "title": "Plan Id",
+      "type": "string"
+    },
+    "plan_version": {
+      "minimum": 1,
+      "title": "Plan Version",
+      "type": "integer"
+    },
+    "trigger": {
+      "enum": [
+        "FIXED_INTERVAL",
+        "NO_IMPROVEMENT",
+        "EVIDENCE_CONFLICT",
+        "DIRECTION_EXHAUSTED",
+        "MANUAL"
+      ],
+      "title": "Trigger",
+      "type": "string"
+    },
+    "covered_experiments": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Covered Experiments",
+      "type": "array"
+    },
+    "metric_summary": {
+      "additionalProperties": true,
+      "title": "Metric Summary",
+      "type": "object"
+    },
+    "direction_summaries": {
+      "items": {
+        "$ref": "#/$defs/DirectionReviewSummary"
+      },
+      "title": "Direction Summaries",
+      "type": "array"
+    },
+    "failure_summary": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "title": "Failure Summary",
+      "type": "object"
+    },
+    "budget_summary": {
+      "additionalProperties": {
+        "type": "number"
+      },
+      "title": "Budget Summary",
+      "type": "object"
+    },
+    "evidence_quality": {
+      "default": 0.0,
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Evidence Quality",
+      "type": "number"
+    },
+    "plan_health": {
+      "additionalProperties": true,
+      "title": "Plan Health",
+      "type": "object"
+    },
+    "recommended_changes": {
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Recommended Changes",
+      "type": "array"
+    },
+    "confidence": {
+      "default": 0.0,
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Confidence",
+      "type": "number"
+    },
+    "approval_required": {
+      "default": false,
+      "title": "Approval Required",
+      "type": "boolean"
+    },
+    "created_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Created At"
+    }
+  },
+  "required": [
+    "review_id",
+    "plan_id",
+    "plan_version",
+    "trigger"
+  ],
+  "title": "strategic_review (model-optimize-loop)",
+  "type": "object"
+}

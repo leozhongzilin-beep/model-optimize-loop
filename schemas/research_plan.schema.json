@@ -1,0 +1,430 @@
+{
+  "$defs": {
+    "PlanCandidate": {
+      "properties": {
+        "candidate_id": {
+          "title": "Candidate Id",
+          "type": "string"
+        },
+        "direction_id": {
+          "title": "Direction Id",
+          "type": "string"
+        },
+        "sequence": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Sequence",
+          "type": "integer"
+        },
+        "experiment_type": {
+          "enum": [
+            "BASELINE_REPRODUCTION",
+            "HYPERPARAMETER_SEARCH",
+            "ARCHITECTURE_CHANGE",
+            "LOSS_CHANGE",
+            "TRAINING_STRATEGY_CHANGE",
+            "BUG_FIX",
+            "RESOURCE_OPTIMIZATION",
+            "ABLATION",
+            "REPRODUCIBILITY_CHECK",
+            "CONFIRMATION_RUN"
+          ],
+          "title": "Experiment Type",
+          "type": "string"
+        },
+        "changes": {
+          "additionalProperties": true,
+          "title": "Changes",
+          "type": "object"
+        },
+        "expected_metrics": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Expected Metrics",
+          "type": "object"
+        },
+        "falsification_rules": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Falsification Rules",
+          "type": "array"
+        },
+        "estimated_gpu_hours": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Estimated Gpu Hours",
+          "type": "number"
+        },
+        "risk_level": {
+          "default": "L1",
+          "enum": [
+            "L0",
+            "L1",
+            "L2",
+            "L3",
+            "L4",
+            "L5"
+          ],
+          "title": "Risk Level",
+          "type": "string"
+        },
+        "status": {
+          "default": "PLANNED",
+          "enum": [
+            "PLANNED",
+            "READY",
+            "RUNNING",
+            "COMPLETED",
+            "REJECTED",
+            "BLOCKED",
+            "CANCELLED"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "parent_candidate_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parent Candidate Id"
+        }
+      },
+      "required": [
+        "candidate_id",
+        "direction_id",
+        "experiment_type"
+      ],
+      "title": "PlanCandidate",
+      "type": "object"
+    },
+    "PlanReviewPolicy": {
+      "properties": {
+        "fixed_interval_rounds": {
+          "default": 4,
+          "minimum": 1,
+          "title": "Fixed Interval Rounds",
+          "type": "integer"
+        },
+        "no_improvement_rounds": {
+          "default": 2,
+          "minimum": 1,
+          "title": "No Improvement Rounds",
+          "type": "integer"
+        },
+        "review_on_evidence_conflict": {
+          "default": true,
+          "title": "Review On Evidence Conflict",
+          "type": "boolean"
+        },
+        "review_on_direction_exhaustion": {
+          "default": true,
+          "title": "Review On Direction Exhaustion",
+          "type": "boolean"
+        }
+      },
+      "title": "PlanReviewPolicy",
+      "type": "object"
+    },
+    "PlanStage": {
+      "properties": {
+        "stage_id": {
+          "title": "Stage Id",
+          "type": "string"
+        },
+        "order": {
+          "minimum": 1,
+          "title": "Order",
+          "type": "integer"
+        },
+        "objective": {
+          "title": "Objective",
+          "type": "string"
+        },
+        "direction_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Direction Ids",
+          "type": "array"
+        },
+        "entry_conditions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Entry Conditions",
+          "type": "array"
+        },
+        "exit_conditions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Exit Conditions",
+          "type": "array"
+        },
+        "iteration_budget": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Iteration Budget",
+          "type": "integer"
+        },
+        "iterations_spent": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Iterations Spent",
+          "type": "integer"
+        },
+        "status": {
+          "default": "PLANNED",
+          "enum": [
+            "PLANNED",
+            "ACTIVE",
+            "COMPLETED",
+            "PAUSED"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "stage_id",
+        "order",
+        "objective"
+      ],
+      "title": "PlanStage",
+      "type": "object"
+    },
+    "ResearchDirection": {
+      "properties": {
+        "direction_id": {
+          "title": "Direction Id",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "rationale": {
+          "title": "Rationale",
+          "type": "string"
+        },
+        "hypothesis": {
+          "title": "Hypothesis",
+          "type": "string"
+        },
+        "priority_score": {
+          "default": 0.5,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Priority Score",
+          "type": "number"
+        },
+        "confidence": {
+          "default": 0.5,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "status": {
+          "default": "PLANNED",
+          "enum": [
+            "PLANNED",
+            "ACTIVE",
+            "PAUSED",
+            "EXHAUSTED",
+            "CONFIRMING",
+            "COMPLETED"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "dependencies": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Dependencies",
+          "type": "array"
+        },
+        "iteration_budget": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Iteration Budget",
+          "type": "integer"
+        },
+        "iterations_spent": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Iterations Spent",
+          "type": "integer"
+        },
+        "success_criteria": {
+          "default": "",
+          "title": "Success Criteria",
+          "type": "string"
+        },
+        "failure_criteria": {
+          "default": "",
+          "title": "Failure Criteria",
+          "type": "string"
+        },
+        "evidence_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        },
+        "candidates": {
+          "items": {
+            "$ref": "#/$defs/PlanCandidate"
+          },
+          "title": "Candidates",
+          "type": "array"
+        }
+      },
+      "required": [
+        "direction_id",
+        "title",
+        "rationale",
+        "hypothesis"
+      ],
+      "title": "ResearchDirection",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "plan_id": {
+      "title": "Plan Id",
+      "type": "string"
+    },
+    "goal_id": {
+      "title": "Goal Id",
+      "type": "string"
+    },
+    "version": {
+      "default": 1,
+      "minimum": 1,
+      "title": "Version",
+      "type": "integer"
+    },
+    "parent_version": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Parent Version"
+    },
+    "horizon": {
+      "default": 20,
+      "minimum": 1,
+      "title": "Horizon",
+      "type": "integer"
+    },
+    "baseline_assessment_id": {
+      "title": "Baseline Assessment Id",
+      "type": "string"
+    },
+    "current_stage_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Current Stage Id"
+    },
+    "current_direction_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Current Direction Id"
+    },
+    "review_policy": {
+      "$ref": "#/$defs/PlanReviewPolicy"
+    },
+    "stages": {
+      "items": {
+        "$ref": "#/$defs/PlanStage"
+      },
+      "title": "Stages",
+      "type": "array"
+    },
+    "directions": {
+      "items": {
+        "$ref": "#/$defs/ResearchDirection"
+      },
+      "title": "Directions",
+      "type": "array"
+    },
+    "status": {
+      "default": "DRAFT",
+      "enum": [
+        "DRAFT",
+        "ACTIVE",
+        "WAITING_APPROVAL",
+        "PAUSED",
+        "COMPLETED",
+        "CANCELLED"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "created_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Created At"
+    },
+    "updated_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Updated At"
+    }
+  },
+  "required": [
+    "plan_id",
+    "goal_id",
+    "baseline_assessment_id",
+    "stages",
+    "directions"
+  ],
+  "title": "research_plan (model-optimize-loop)",
+  "type": "object"
+}

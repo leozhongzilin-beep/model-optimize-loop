@@ -1,0 +1,87 @@
+{
+  "properties": {
+    "assessment_id": {
+      "title": "Assessment Id",
+      "type": "string"
+    },
+    "goal_id": {
+      "title": "Goal Id",
+      "type": "string"
+    },
+    "baseline_experiment_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Baseline Experiment Id"
+    },
+    "baseline_metrics": {
+      "additionalProperties": {
+        "type": "number"
+      },
+      "title": "Baseline Metrics",
+      "type": "object"
+    },
+    "probe_results": {
+      "additionalProperties": true,
+      "title": "Probe Results",
+      "type": "object"
+    },
+    "history_summary": {
+      "additionalProperties": true,
+      "title": "History Summary",
+      "type": "object"
+    },
+    "failure_modes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Failure Modes",
+      "type": "array"
+    },
+    "opportunities": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Opportunities",
+      "type": "array"
+    },
+    "risks": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Risks",
+      "type": "array"
+    },
+    "evidence_quality": {
+      "default": 0.0,
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Evidence Quality",
+      "type": "number"
+    },
+    "created_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Created At"
+    }
+  },
+  "required": [
+    "assessment_id",
+    "goal_id"
+  ],
+  "title": "assessment_report (model-optimize-loop)",
+  "type": "object"
+}

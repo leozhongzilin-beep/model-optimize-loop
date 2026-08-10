@@ -13,6 +13,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=7.0",
+    "numpy>=1.24",
     "ruff>=0.4",
 ]
 
@@ -20,6 +21,9 @@ dev = [
 testpaths = ["tests"]
 addopts = "-q"
 pythonpath = ["."]
+
+[tool.setuptools.packages.find]
+include = ["orchestration*", "domain_adapters*"]
 
 [tool.ruff]
 line-length = 100

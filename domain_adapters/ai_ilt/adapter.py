@@ -6,9 +6,11 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from orchestration._common import load_yaml
+from orchestration.schema import AssessmentReport, ResearchGoal
 
 
 class AIILTAdapter:
@@ -21,6 +23,9 @@ class AIILTAdapter:
         self.python = "python"
 
     def _resolve_repo_root(self) -> Path:
+        override = os.environ.get("AI_ILT_REPO_ROOT")
+        if override:
+            return Path(override).resolve()
         rel = self._policy.get("repo_root", "../../codes/lithobench-main")
         return (self.root / rel).resolve()
 
@@ -122,3 +127,33 @@ class AIILTAdapter:
 
     def list_model_variants(self) -> list[dict]:
         return self._policy.get("model_variants", [])
+
+    def metric_schema(self) -> dict:
+        return self._policy.get("planning", {}).get("metrics", {})
+
+    def assessment_probes(self, goal: ResearchGoal) -> list[dict]:
+        return list(self._policy.get("planning", {}).get("assessment_probes", []))
+
+    def direction_catalog(self, goal: ResearchGoal, assessment: AssessmentReport) -> list[dict]:
+        return list(self._policy.get("planning", {}).get("directions", []))
+
+    def candidate_catalog(
+        self, direction_id: str, goal: ResearchGoal, assessment: AssessmentReport
+    ) -> list[dict]:
+        candidates = self._policy.get("planning", {}).get("candidates", {})
+        return list(candidates.get(direction_id, []))
+
+    def validate_plan_change(self, change: dict) -> tuple[bool, list[str]]:
+        errors: list[str] = []
+        directions = {
+            row["direction_id"] for row in self._policy.get("planning", {}).get("directions", [])
+        }
+        if change.get("direction_id") not in directions:
+            errors.append(f"AI-ILT policy has no direction {change.get('direction_id')}")
+        allowed_actions = {"PROMOTE", "KEEP", "DEPRIORITIZE", "PAUSE", "EXHAUST", "CONFIRM"}
+        if change.get("action") not in allowed_actions:
+            errors.append(f"unsupported AI-ILT plan action {change.get('action')}")
+        score = change.get("priority_score")
+        if score is not None and (not isinstance(score, (int, float)) or not 0 <= score <= 1):
+            errors.append("priority_score must be between 0 and 1")
+        return not errors, errors

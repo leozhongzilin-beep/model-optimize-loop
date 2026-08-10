@@ -183,6 +183,183 @@ class ResearchGoal(BaseModel):
 
 
 # --------------------------------------------------------------------------- #
+# Strategic research planning
+# --------------------------------------------------------------------------- #
+
+
+class AssessmentProbe(BaseModel):
+    probe_id: str
+    title: str
+    kind: Literal["BASELINE", "CURVE", "ERROR_DISTRIBUTION", "ABLATION", "STABILITY", "RESOURCE"]
+    config: dict[str, Any] = Field(default_factory=dict)
+    estimated_gpu_hours: float = Field(default=0.0, ge=0.0)
+    required: bool = True
+
+
+class AssessmentReport(BaseModel):
+    assessment_id: str
+    goal_id: str
+    baseline_experiment_id: str | None = None
+    baseline_metrics: dict[str, float] = Field(default_factory=dict)
+    probe_results: dict[str, Any] = Field(default_factory=dict)
+    history_summary: dict[str, Any] = Field(default_factory=dict)
+    failure_modes: list[str] = Field(default_factory=list)
+    opportunities: list[str] = Field(default_factory=list)
+    risks: list[str] = Field(default_factory=list)
+    evidence_quality: float = Field(default=0.0, ge=0.0, le=1.0)
+    created_at: str | None = None
+
+
+class PlanCandidate(BaseModel):
+    candidate_id: str
+    direction_id: str
+    sequence: int = Field(default=1, ge=1)
+    experiment_type: ExperimentType
+    changes: dict[str, Any] = Field(default_factory=dict)
+    expected_metrics: dict[str, str] = Field(default_factory=dict)
+    falsification_rules: list[dict[str, Any]] = Field(default_factory=list)
+    estimated_gpu_hours: float = Field(default=0.0, ge=0.0)
+    risk_level: RiskLevel = "L1"
+    status: Literal["PLANNED", "READY", "RUNNING", "COMPLETED", "REJECTED", "BLOCKED", "CANCELLED"] = "PLANNED"
+    parent_candidate_id: str | None = None
+
+
+class ResearchDirection(BaseModel):
+    direction_id: str
+    title: str
+    rationale: str
+    hypothesis: str
+    priority_score: float = Field(default=0.5, ge=0.0, le=1.0)
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+    status: Literal["PLANNED", "ACTIVE", "PAUSED", "EXHAUSTED", "CONFIRMING", "COMPLETED"] = "PLANNED"
+    dependencies: list[str] = Field(default_factory=list)
+    iteration_budget: int = Field(default=1, ge=1)
+    iterations_spent: int = Field(default=0, ge=0)
+    success_criteria: str = ""
+    failure_criteria: str = ""
+    evidence_refs: list[str] = Field(default_factory=list)
+    candidates: list[PlanCandidate] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _candidate_direction_matches(self) -> "ResearchDirection":
+        ids = [c.candidate_id for c in self.candidates]
+        if len(ids) != len(set(ids)):
+            raise ValueError("candidate_id must be unique inside a direction")
+        if any(c.direction_id != self.direction_id for c in self.candidates):
+            raise ValueError("candidate.direction_id must match its parent direction")
+        if self.iterations_spent > self.iteration_budget:
+            raise ValueError("iterations_spent cannot exceed iteration_budget")
+        return self
+
+
+class PlanStage(BaseModel):
+    stage_id: str
+    order: int = Field(ge=1)
+    objective: str
+    direction_ids: list[str] = Field(default_factory=list)
+    entry_conditions: list[str] = Field(default_factory=list)
+    exit_conditions: list[str] = Field(default_factory=list)
+    iteration_budget: int = Field(default=1, ge=1)
+    iterations_spent: int = Field(default=0, ge=0)
+    status: Literal["PLANNED", "ACTIVE", "COMPLETED", "PAUSED"] = "PLANNED"
+
+
+class PlanReviewPolicy(BaseModel):
+    fixed_interval_rounds: int = Field(default=4, ge=1)
+    no_improvement_rounds: int = Field(default=2, ge=1)
+    review_on_evidence_conflict: bool = True
+    review_on_direction_exhaustion: bool = True
+
+
+class ResearchPlan(BaseModel):
+    plan_id: str
+    goal_id: str
+    version: int = Field(default=1, ge=1)
+    parent_version: int | None = Field(default=None, ge=1)
+    horizon: int = Field(default=20, ge=1)
+    baseline_assessment_id: str
+    current_stage_id: str | None = None
+    current_direction_id: str | None = None
+    review_policy: PlanReviewPolicy = Field(default_factory=PlanReviewPolicy)
+    stages: list[PlanStage]
+    directions: list[ResearchDirection]
+    status: Literal["DRAFT", "ACTIVE", "WAITING_APPROVAL", "PAUSED", "COMPLETED", "CANCELLED"] = "DRAFT"
+    created_at: str | None = None
+    updated_at: str | None = None
+
+    @model_validator(mode="after")
+    def _check_plan_graph(self) -> "ResearchPlan":
+        stage_ids = [s.stage_id for s in self.stages]
+        direction_ids = [d.direction_id for d in self.directions]
+        if len(stage_ids) != len(set(stage_ids)):
+            raise ValueError("stage_id must be unique")
+        if len(direction_ids) != len(set(direction_ids)):
+            raise ValueError("direction_id must be unique")
+        known = set(direction_ids)
+        for stage in self.stages:
+            unknown = set(stage.direction_ids) - known
+            if unknown:
+                raise ValueError(f"stage references unknown directions: {sorted(unknown)}")
+        for direction in self.directions:
+            unknown = set(direction.dependencies) - known
+            if unknown:
+                raise ValueError(f"direction references unknown dependencies: {sorted(unknown)}")
+        if self.current_stage_id and self.current_stage_id not in set(stage_ids):
+            raise ValueError("current_stage_id is not present in stages")
+        if self.current_direction_id and self.current_direction_id not in known:
+            raise ValueError("current_direction_id is not present in directions")
+        if self.version > 1 and self.parent_version is None:
+            raise ValueError("plan version > 1 requires parent_version")
+        return self
+
+
+class DirectionReviewSummary(BaseModel):
+    direction_id: str
+    experiments: int = Field(default=0, ge=0)
+    successes: int = Field(default=0, ge=0)
+    failures: int = Field(default=0, ge=0)
+    success_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    primary_delta_mean: float | None = None
+    gpu_hours: float = Field(default=0.0, ge=0.0)
+    recommendation: Literal["PROMOTE", "KEEP", "DEPRIORITIZE", "PAUSE", "EXHAUST", "CONFIRM"] = "KEEP"
+    evidence: list[str] = Field(default_factory=list)
+
+
+class StrategicReviewReport(BaseModel):
+    review_id: str
+    plan_id: str
+    plan_version: int = Field(ge=1)
+    trigger: Literal["FIXED_INTERVAL", "NO_IMPROVEMENT", "EVIDENCE_CONFLICT", "DIRECTION_EXHAUSTED", "MANUAL"]
+    covered_experiments: list[str] = Field(default_factory=list)
+    metric_summary: dict[str, Any] = Field(default_factory=dict)
+    direction_summaries: list[DirectionReviewSummary] = Field(default_factory=list)
+    failure_summary: dict[str, int] = Field(default_factory=dict)
+    budget_summary: dict[str, float] = Field(default_factory=dict)
+    evidence_quality: float = Field(default=0.0, ge=0.0, le=1.0)
+    plan_health: dict[str, Any] = Field(default_factory=dict)
+    recommended_changes: list[dict[str, Any]] = Field(default_factory=list)
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    approval_required: bool = False
+    created_at: str | None = None
+
+
+class PlanRevisionProposal(BaseModel):
+    proposal_id: str
+    plan_id: str
+    from_version: int = Field(ge=1)
+    evidence_refs: list[str] = Field(default_factory=list)
+    direction_changes: list[dict[str, Any]] = Field(default_factory=list)
+    stage_changes: list[dict[str, Any]] = Field(default_factory=list)
+    candidate_changes: list[dict[str, Any]] = Field(default_factory=list)
+    rationale: str
+    expected_outcome: dict[str, str] = Field(default_factory=dict)
+    falsification_rules: list[dict[str, Any]] = Field(default_factory=list)
+    change_scope: Literal["DIRECTION_INTERNAL", "DIRECTION_PORTFOLIO", "GOAL_OR_CONTRACT", "BUDGET_EXPANSION"] = "DIRECTION_INTERNAL"
+    approval_required: bool = False
+    created_at: str | None = None
+
+
+# --------------------------------------------------------------------------- #
 # Candidate / Hypothesis (PRD §4.4, Q4 假设驱动核心)
 # --------------------------------------------------------------------------- #
 
@@ -278,6 +455,12 @@ class ExperimentPlan(BaseModel):
     estimated_gpu_hours: float = 0.0
     approval_required: bool = False
     workspace: str | None = None
+    plan_id: str | None = None
+    plan_version: int | None = Field(default=None, ge=1)
+    stage_id: str | None = None
+    direction_id: str | None = None
+    candidate_id: str | None = None
+    sequence: int | None = Field(default=None, ge=1)
     created_at: str | None = None
 
 
@@ -315,6 +498,11 @@ class ExperimentRecord(BaseModel):
     environment: dict[str, Any] = Field(default_factory=dict)
     artifacts: list[dict[str, Any]] = Field(default_factory=list)
     constitution_version: str | None = None
+    plan_id: str | None = None
+    plan_version: int | None = Field(default=None, ge=1)
+    stage_id: str | None = None
+    direction_id: str | None = None
+    candidate_id: str | None = None
     created_at: str | None = None
     completed_at: str | None = None
 
@@ -404,6 +592,12 @@ class ResearchState(BaseModel):
     # 该方向已消耗的归因轮次（REVISION_PACKAGE +1，按方向独立，耗尽/对策有效归零）。
     root_direction: str | None = None
     attribution_rounds: int = Field(default=0, ge=0)
+    plan_id: str | None = None
+    plan_version: int | None = Field(default=None, ge=1)
+    current_stage_id: str | None = None
+    current_direction_id: str | None = None
+    rounds_since_review: int = Field(default=0, ge=0)
+    last_review_id: str | None = None
 
 
 # --------------------------------------------------------------------------- #

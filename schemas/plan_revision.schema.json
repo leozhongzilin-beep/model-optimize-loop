@@ -1,0 +1,103 @@
+{
+  "properties": {
+    "proposal_id": {
+      "title": "Proposal Id",
+      "type": "string"
+    },
+    "plan_id": {
+      "title": "Plan Id",
+      "type": "string"
+    },
+    "from_version": {
+      "minimum": 1,
+      "title": "From Version",
+      "type": "integer"
+    },
+    "evidence_refs": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Evidence Refs",
+      "type": "array"
+    },
+    "direction_changes": {
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Direction Changes",
+      "type": "array"
+    },
+    "stage_changes": {
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Stage Changes",
+      "type": "array"
+    },
+    "candidate_changes": {
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Candidate Changes",
+      "type": "array"
+    },
+    "rationale": {
+      "title": "Rationale",
+      "type": "string"
+    },
+    "expected_outcome": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Expected Outcome",
+      "type": "object"
+    },
+    "falsification_rules": {
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Falsification Rules",
+      "type": "array"
+    },
+    "change_scope": {
+      "default": "DIRECTION_INTERNAL",
+      "enum": [
+        "DIRECTION_INTERNAL",
+        "DIRECTION_PORTFOLIO",
+        "GOAL_OR_CONTRACT",
+        "BUDGET_EXPANSION"
+      ],
+      "title": "Change Scope",
+      "type": "string"
+    },
+    "approval_required": {
+      "default": false,
+      "title": "Approval Required",
+      "type": "boolean"
+    },
+    "created_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Created At"
+    }
+  },
+  "required": [
+    "proposal_id",
+    "plan_id",
+    "from_version",
+    "rationale"
+  ],
+  "title": "plan_revision (model-optimize-loop)",
+  "type": "object"
+}

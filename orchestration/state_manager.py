@@ -18,16 +18,20 @@ from orchestration.decision_engine import ATTRIBUTION_EXHAUSTED_REASON
 from orchestration.schema import BestRun, Decision, ResearchGoal, ResearchState, utcnow_iso
 
 ALL_STATES = [
-    "IDLE", "LOAD_CONTEXT", "VALIDATE_GOAL", "SELECT_BASELINE", "FORM_HYPOTHESIS",
+    "IDLE", "LOAD_CONTEXT", "VALIDATE_GOAL", "INITIAL_ASSESSMENT", "CREATE_RESEARCH_PLAN",
+    "SELECT_BASELINE", "FORM_HYPOTHESIS",
     "CREATE_PLAN", "CREATE_WORKSPACE", "APPLY_CHANGES", "PREFLIGHT_REVIEW", "COMMIT_CHANGE",
     "RUN_TRAINING", "DIAGNOSE_FAILURE", "RUN_EVALUATION", "ANALYZE_RESULTS",
-    "POST_RUN_REVIEW", "DECIDE", "WRITE_MEMORY", "UPDATE_STATE", "ROLLBACK", "NEXT_LOOP",
+    "POST_RUN_REVIEW", "DECIDE", "STRATEGIC_REVIEW", "REVISE_PLAN", "PLAN_APPROVAL",
+    "WRITE_MEMORY", "UPDATE_STATE", "ROLLBACK", "NEXT_LOOP",
 ]
 
 _TRANSITIONS: dict[str, list[str]] = {
     "IDLE": ["LOAD_CONTEXT", "NEXT_LOOP"],
     "LOAD_CONTEXT": ["VALIDATE_GOAL"],
-    "VALIDATE_GOAL": ["SELECT_BASELINE", "IDLE"],
+    "VALIDATE_GOAL": ["INITIAL_ASSESSMENT", "SELECT_BASELINE", "IDLE"],
+    "INITIAL_ASSESSMENT": ["CREATE_RESEARCH_PLAN", "IDLE"],
+    "CREATE_RESEARCH_PLAN": ["SELECT_BASELINE", "FORM_HYPOTHESIS", "IDLE"],
     "SELECT_BASELINE": ["FORM_HYPOTHESIS", "IDLE"],
     "FORM_HYPOTHESIS": ["CREATE_PLAN", "IDLE"],
     "CREATE_PLAN": ["CREATE_WORKSPACE", "IDLE"],
@@ -40,7 +44,10 @@ _TRANSITIONS: dict[str, list[str]] = {
     "RUN_EVALUATION": ["ANALYZE_RESULTS", "ROLLBACK"],
     "ANALYZE_RESULTS": ["POST_RUN_REVIEW"],
     "POST_RUN_REVIEW": ["DECIDE", "ROLLBACK"],
-    "DECIDE": ["WRITE_MEMORY", "IDLE", "NEXT_LOOP"],
+    "DECIDE": ["WRITE_MEMORY", "STRATEGIC_REVIEW", "IDLE", "NEXT_LOOP"],
+    "STRATEGIC_REVIEW": ["REVISE_PLAN", "WRITE_MEMORY", "IDLE"],
+    "REVISE_PLAN": ["PLAN_APPROVAL", "WRITE_MEMORY", "NEXT_LOOP", "IDLE"],
+    "PLAN_APPROVAL": ["REVISE_PLAN", "WRITE_MEMORY", "IDLE"],
     "WRITE_MEMORY": ["UPDATE_STATE"],
     "UPDATE_STATE": ["IDLE", "NEXT_LOOP"],
     "ROLLBACK": ["IDLE"],
@@ -109,6 +116,7 @@ class StateManager:
         if state.goal_id and state.goal_id != goal.goal_id:
             raise ValueError(f"goal 不匹配: state={state.goal_id} != goal={goal.goal_id}")
         state.iterations_used += 1
+        state.rounds_since_review += 1
         state.gpu_hours_used += duration_s / 3600.0
         if decision.decision == "KEEP_AS_BEST":
             state.best_run = BestRun(
@@ -144,6 +152,27 @@ class StateManager:
             state.root_direction = None
         state.current_experiment_id = decision.experiment_id
         state.last_decision = decision.model_dump(mode="json")
+        self.save_state(state)
+        return state
+
+    def bind_plan(self, plan: Any) -> ResearchState:
+        """Bind a newly created or revised research plan to the legacy state file."""
+        state = self.load_state()
+        if state.goal_id and state.goal_id != plan.goal_id:
+            raise ValueError(f"goal mismatch: state={state.goal_id} != plan={plan.goal_id}")
+        state.goal_id = plan.goal_id
+        state.plan_id = plan.plan_id
+        state.plan_version = plan.version
+        state.current_stage_id = plan.current_stage_id
+        state.current_direction_id = plan.current_direction_id
+        self.save_state(state)
+        return state
+
+    def apply_strategic_review(self, review: Any, plan: Any) -> ResearchState:
+        """Advance plan references and reset only the strategic-review counter."""
+        state = self.bind_plan(plan)
+        state.rounds_since_review = 0
+        state.last_review_id = review.review_id
         self.save_state(state)
         return state
 

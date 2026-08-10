@@ -58,3 +58,26 @@ diagnosis:
 frozen_train_conditions:
   benchmark: "MetalSet"
   seed: 2026
+
+planning:
+  metrics:
+    primary: { name: EPE, direction: minimize }
+    secondary: [{ name: L2, direction: minimize }, { name: PVB, direction: minimize }]
+    resources: [runtime_s, peak_memory_gb, gpu_hours]
+  assessment_probes:
+    - { probe_id: baseline_metrics, title: Existing AI-ILT baseline metrics, kind: BASELINE, required: true, estimated_gpu_hours: 0 }
+    - { probe_id: error_distribution, title: Per-pattern error distribution, kind: ERROR_DISTRIBUTION, required: true, estimated_gpu_hours: 0 }
+    - { probe_id: learning_curve, title: Existing learning curve stability, kind: CURVE, required: false, estimated_gpu_hours: 0 }
+  directions:
+    - { direction_id: objective_balance, title: Objective and loss balance, rationale: Use existing metric conflicts to rebalance optimization pressure., hypothesis: Better loss weighting lowers EPE without unacceptable L2 or PVB regression., priority_score: 0.80, confidence: 0.65, iteration_budget: 4, success_criteria: EPE improves while secondary constraints hold., failure_criteria: Two controlled candidates fail. }
+    - { direction_id: training_stability, title: Training stability and schedule, rationale: Distinguish optimizer instability from capacity limits., hypothesis: A controlled schedule improves convergence and seed stability., priority_score: 0.65, confidence: 0.60, iteration_budget: 4, success_criteria: Stable improvement across confirmation runs., failure_criteria: No improvement after two candidates. }
+    - { direction_id: model_capacity, title: Model architecture capacity, rationale: Test architecture after cheaper evidence., hypothesis: A bounded architecture change improves hard-pattern fidelity., priority_score: 0.45, confidence: 0.45, iteration_budget: 3, success_criteria: Hard-pattern and aggregate EPE improve., failure_criteria: Added complexity has no gain. }
+  candidates:
+    objective_balance:
+      - { candidate_id: loss_weight_probe, sequence: 1, experiment_type: LOSS_CHANGE, changes: { loss_weight_probe: true }, expected_metrics: { EPE: improve, L2: non_regress }, estimated_gpu_hours: 1.0, risk_level: L2 }
+      - { candidate_id: edge_objective_probe, sequence: 2, experiment_type: LOSS_CHANGE, changes: { edge_objective_probe: true }, expected_metrics: { EPE: improve, PVB: non_regress }, estimated_gpu_hours: 1.0, risk_level: L2 }
+    training_stability:
+      - { candidate_id: lr_schedule_probe, sequence: 1, experiment_type: TRAINING_STRATEGY_CHANGE, changes: { lr_schedule_probe: true }, expected_metrics: { EPE: improve }, estimated_gpu_hours: 1.0, risk_level: L2 }
+      - { candidate_id: regularization_probe, sequence: 2, experiment_type: HYPERPARAMETER_SEARCH, changes: { regularization_probe: true }, expected_metrics: { EPE: improve }, estimated_gpu_hours: 1.0, risk_level: L1 }
+    model_capacity:
+      - { candidate_id: architecture_capacity_probe, sequence: 1, experiment_type: ARCHITECTURE_CHANGE, changes: { architecture_capacity_probe: true }, expected_metrics: { EPE: improve }, estimated_gpu_hours: 2.0, risk_level: L3 }

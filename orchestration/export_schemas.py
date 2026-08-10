@@ -14,8 +14,12 @@ from orchestration.schema import (
     Diagnosis,
     ExperimentPlan,
     ExperimentRecord,
+    AssessmentReport,
+    PlanRevisionProposal,
+    ResearchPlan,
     ResearchGoal,
     ResearchState,
+    StrategicReviewReport,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,6 +33,10 @@ MAPPING = {
     "diagnosis": Diagnosis,
     "decision": Decision,
     "research_state": ResearchState,
+    "assessment_report": AssessmentReport,
+    "research_plan": ResearchPlan,
+    "strategic_review": StrategicReviewReport,
+    "plan_revision": PlanRevisionProposal,
 }
 
 
