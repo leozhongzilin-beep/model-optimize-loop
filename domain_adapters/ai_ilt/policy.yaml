@@ -1,51 +1,36 @@
-# SL_ILT domain policy for model-optimize-loop (domain: ai_ilt)
-# Installed into <optimizer>/policies/domain/ai_ilt.yaml AND
-# <optimizer>/domain_adapters/ai_ilt/policy.yaml by deploy/setup_optimizer.py.
-# `repo_root` is rewritten to the actual SL_ILT checkout at install time.
+# Domain Policy: ai_ilt（adapter 权威默认，与 policies/domain/ai_ilt.yaml 保持一致）
+# 供 adapter 做命令构造/参数白名单校验；policy_engine 从 policies/domain/ai_ilt.yaml 加载策略。
 version: 1
 domain: ai_ilt
 
-repo_root: ".."
-framework_root: "."
+repo_root: "../../codes/lithobench-main"
 
-# ---- default goal (kickoff defaults) ----
-default_goal:
-  primary_metric: { name: EPE, direction: minimize, target: null, min_improvement: 0.02 }
-  secondary_metrics:
-    - { name: L2, direction: minimize, max_standalone_regress: 0.10 }
-    - { name: PVB, direction: minimize, max_standalone_regress: 0.05 }
-  hard_constraints:
-    - { name: runtime_ms, max: 30000 }
-    - { name: peak_memory_gb, max: 22 }
-  primary_floor: { EPE: null }
-  stop_policy: { no_improvement_rounds: 3 }
-
-trade_rules:
-  - id: primary_gain_offsets_secondary
-    trigger: { metric: EPE, improve_at_least: 0.05 }
-    allow: { regress: { L2: 0.10, PVB: 0.10 } }
-  - id: secondary_gain_offsets_primary
-    trigger: { metric: [L2, PVB], improve_at_least: 0.10 }
-    allow: { regress: { EPE: 0.01 } }
-
-# ---- domain entry points (SL_ILT LithoBench-compatible CLI) ----
+# ---- 领域入口 ----
 train_entrypoint: "lithobench/train.py"
 test_entrypoint: "lithobench/test.py"
-# MetalSet is the ONLY supported benchmark (the 10 official ICCAD-2013 M1
-# tiles).  ViaSet / StdMetal / StdContact are rejected by the CLI.
 default_benchmark: "MetalSet"
-allowed_benchmarks: ["MetalSet"]
 default_image_size: 512
-default_batch_size: 8
-default_epochs: 4
+default_batch_size: 4
+default_epochs: 2
 default_output: "dev"
 
-# ---- baseline candidates (model variants under dev/) ----
+# ---- Baseline 候选（dev/ 下的模型变体）----
 model_variants:
-  - { file: "dev/SLILTBaseline.py", alias: "SLILTBaseline" }
-  - { file: "dev/SLILTWide.py",     alias: "SLILTWide" }
+  - { file: "dev/KAUNetILT.py",      alias: "KAUNetILT" }
+  - { file: "dev/KANE2EILT.py",      alias: "KANE2EILT" }
+  - { file: "dev/KANE2EILTV3.py",    alias: "KANE2EILTV3" }
+  - { file: "dev/KAGNE2EILT.py",     alias: "KAGNE2EILT" }
+  - { file: "dev/KAGNE2EILTV3.py",   alias: "KAGNE2EILTV3" }
+  - { file: "dev/KAGNE2EILTV40.py",  alias: "KAGNE2EILTV40" }
+  - { file: "dev/KAGNE2EILTV41.py",  alias: "KAGNE2EILTV41" }
+  - { file: "dev/KAGNE2EILTV42.py",  alias: "KAGNE2EILTV42" }
+  - { file: "dev/MorphKANILT.py",    alias: "MorphKANILT" }
+  - { file: "dev/MorphKANILTV1.py",  alias: "MorphKANILTV1" }
+  - { file: "dev/MorphKANILTV2.py",  alias: "MorphKANILTV2" }
+  - { file: "dev/MorphBSplineILT.py", alias: "MorphBSplineILT" }
+  - { file: "dev/swin.py",           alias: "SwinILT" }
 
-# ---- tunable parameter whitelist (config-level, preflight config_schema) ----
+# ---- 受控训练参数白名单（配置级可调，preflight config_schema 依据）----
 tunable_params:
   train:
     - { name: "epochs", type: int, min: 1, max: 100 }
@@ -54,18 +39,6 @@ tunable_params:
     - { name: "pretrain", type: bool }
     - { name: "lr", type: float, min: 0.0 }
     - { name: "weight_decay", type: float, min: 0.0 }
-    # SL_ILT specific knobs
-    - { name: "model_base", type: int, min: 8, max: 96 }
-    - { name: "model_depth", type: int, min: 2, max: 6 }
-    - { name: "w_l2", type: float, min: 0.0 }
-    - { name: "w_pvb", type: float, min: 0.0 }
-    - { name: "w_bin", type: float, min: 0.0 }
-    - { name: "w_field", type: float, min: 0.0 }
-    - { name: "w_edge", type: float, min: 0.0 }
-    - { name: "beta_start", type: float, min: 0.5 }
-    - { name: "beta_end", type: float, min: 0.5 }
-    - { name: "holo_eps_rel", type: float, min: 0.0 }
-    - { name: "holo_support_rel", type: float, min: 0.0 }
   test:
     - { name: "shots", type: bool }
     - { name: "no_finetune", type: bool }
@@ -81,11 +54,7 @@ diagnosis:
   pattern_top_decile_contribution: 0.60
   overfit_eval_worsening_k: 5
 
-# ---- frozen training conditions (an experiment may not override these) ----
+# ---- 不可变训练条件（不得被候选覆盖）----
 frozen_train_conditions:
   benchmark: "MetalSet"
   seed: 2026
-  train_size: 512
-
-# ---- domain-level frozen paths (below constitution, above experiment) ----
-frozen_paths: []
