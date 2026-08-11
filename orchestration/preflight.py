@@ -142,7 +142,6 @@ class Preflight:
         framework_root: str | Path,
         domain_repo_root: str | Path | None = None,
         config_validator: ConfigValidator | None = None,
-        phase_manager=None,
     ):
         self.root = Path(framework_root)
         self.domain_root = Path(domain_repo_root) if domain_repo_root else self._resolve_domain_root()
@@ -151,7 +150,6 @@ class Preflight:
         self.protected = load_yaml(self.root / "constitution" / "protected_symbols.yaml")
         self._baseline_file = self.root / "state" / "protected_symbol_baseline.json"
         self._manifest_file = self.root / "state" / "constitution_manifest.json"
-        self.phase_manager = phase_manager
 
     def _resolve_domain_root(self) -> Path:
         try:
@@ -346,17 +344,6 @@ class Preflight:
 
     # -- 主入口 ------------------------------------------------------------ #
 
-    def _check_phase_policy(self, experiment_type: str) -> dict:
-        """Deterministic phase policy gate — rejects wrong experiment types."""
-        if self.phase_manager is None:
-            return {"name": "phase_policy", "status": "PASS",
-                    "detail": "Phase manager not configured; skipping phase check"}
-        verdict = self.phase_manager.check_experiment(experiment_type)
-        if verdict == "allowed":
-            return {"name": "phase_policy", "status": "PASS",
-                    "detail": f"Experiment type {experiment_type} allowed in phase {self.phase_manager.current_phase}"}
-        return {"name": "phase_policy", "status": "FAIL", "detail": verdict}
-
     def run(
         self,
         plan: ExperimentPlan,
@@ -367,7 +354,6 @@ class Preflight:
         if changed_files is None:
             changed_files = self._detect_changes()
         checks = [
-            self._check_phase_policy(plan.type),  # Phase policy FIRST
             self._check_immutable_paths(changed_files),
             self._check_protected_symbols(),
             self._check_config_schema(plan.changes),

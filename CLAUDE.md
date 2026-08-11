@@ -39,41 +39,10 @@ Loop Engineering 框架：在明确目标、科研约束与资源预算下，Cla
 - 领域仓库内的 `benchmark/**`、`kernel/**`、`config/lithosimple.txt`、`lithobench/**`、`dataset/**`、
   `thirdparty/adaptive-boxes/**`、已有 checkpoint/`saved/**`（见 `constitution/immutable_paths.yaml`）
 
-## Phase System（M4 — 两级状态机）
-
-本 Loop 已升级为**两级状态机**：
-
-**Level 1: Global Research Phase (state/research_plan.yaml)**
-```
-P0 Diagnosis → P1 Architecture → P2 Training → P3 Loss → P4 HPO → P5 Verification
-```
-- 阶段切换通过 `orchestration.phase_manager.PhaseManager` 确定性执行
-- 每个阶段只允许特定实验类型（preflight 硬拦截违规类型）
-- 支持有证据的 Phase Reopen（禁止无证据跳阶段）
-- Exit Gate 满足后才能 advance
-
-**Level 2: Local Experiment Loop（每轮 19 步）**
-```
-Observe → Diagnose → Plan → Execute → Evaluate → Review → Learn
-```
-
-**Phase 权限（P1 Architecture 示例）：**
-- 允许：ARCHITECTURE_CHANGE, ABLATION, CONFIRMATION_RUN
-- 禁止：HYPERPARAMETER_SEARCH, LOSS_CHANGE, TRAINING_STRATEGY_CHANGE
-- Supporting Calibration：最多 6 次，仅 stage3.lr ∈ {1e-4, 2e-4, 3e-4}
-
-**新增模块：**
-- `orchestration/phase_manager.py` — 阶段状态机
-- `orchestration/search_table.py` — 结构化实验特征表
-- `orchestration/hpo_adapter.py` — 可插拔 HPO backend
-
-**Context 过滤：** Experiment Agent 只能看到当前阶段信息，未来阶段目标被 context_builder 确定性过滤。
-
-**Multi-seed 确认：** BestRunV2 区分 single_observation / confirmed / final。paired_seed_comparison 替代独立均值比较。
-
-**负面经验记录：** REJECT 实验现在也被 learn.py 记录（outcome=negative），防止重试失败方向。
-
 ## 当前可用 Skills
+
+`skills/` 下：`kickoff`（启动 intake）、`experiment`（每轮执行协议）、`reviewer`（日常复核）、
+`memory`（写语义/情景记忆）、`reporting`（生成实验报告）。
 
 ## 任何实验开始前必须调用
 
