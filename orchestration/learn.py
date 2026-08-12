@@ -94,6 +94,16 @@ def learn(
     root_direction: str | None = None,
     pattern: str | None = None,
     attribution_rounds: int = 0,
+    # M7: Mechanism memory fields
+    mechanism: str | None = None,
+    mechanism_evidence: list[str] | None = None,
+    mechanism_confidence: float | None = None,
+    affected_stage: str | None = None,
+    affected_patterns: list[str] | None = None,
+    diagnostic_signature: dict | None = None,
+    hypothesis_id: str | None = None,
+    symptom: str | None = None,
+    counter_evidence: list[str] | None = None,
 ) -> dict | None:
     """按触发矩阵决定是否记录经验。返回写入的记录；未记录返回 None。
 
@@ -197,6 +207,16 @@ def learn(
         "seed_controlled": seed_controlled,
         "primary_regressed": primary_regressed,
         "created_at": utcnow_iso(),
+        # M7: Mechanism memory fields
+        "mechanism": mechanism,
+        "mechanism_evidence": mechanism_evidence or [],
+        "mechanism_confidence": mechanism_confidence,
+        "affected_stage": affected_stage,
+        "affected_patterns": affected_patterns or [],
+        "diagnostic_signature": diagnostic_signature or {},
+        "hypothesis_id": hypothesis_id,
+        "symptom": symptom,
+        "counter_evidence": counter_evidence or [],
     }
     _append(exp_file, record)
     return record

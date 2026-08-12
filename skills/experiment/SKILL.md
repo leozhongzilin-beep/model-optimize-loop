@@ -9,6 +9,50 @@ description: 单轮实验执行协议——读 context_bundle → 写可证伪�
 Experiment Agent = 受约束的自主科研工程师。执行单轮
 `Observe → Diagnose → Plan → Execute → Evaluate → Review → Learn`，保持目标/约束/可追踪/可回滚/可复现。
 
+## M7: Mechanism-Driven Diagnosis Protocol（必须完整执行，禁止跳过）
+
+**核心原则：Final Metric 只是结果，不是原因。指标告诉我们"好不好"，训练过程告诉我们"为什么"。**
+
+每轮实验评估后，必须先完成以下 8 步诊断，才能提出下一实验：
+
+### Step 1 — Observe（观察训练过程）
+读取 context_bundle + evidence envelope + parent experiment + 最近 mechanism hypotheses。
+
+### Step 2 — Characterize Dynamics（表征训练动力学）
+运行 `orchestration/training_dynamics_analyzer.analyze_training_dynamics()`：
+loss 变化曲线、early/mid/late slope、plateau 检测、gradient/update 行为分类。
+
+### Step 3 — Localize Error（定位误差来源）
+运行 `orchestration/stage_analyzer.diagnose_all_stages()`：
+判断 bottleneck 在 NN1 / NN2 / S3_OPT / BINARIZATION / UNKNOWN。
+
+### Step 4 — Explain Final Metric（用内部过程解释最终指标）
+运行 `orchestration/loss_contribution_analyzer.analyze_loss_contributions()`：
+将 EPE 变化与 loss components、gradient dynamics 建立证据链。
+
+### Step 5 — Competing Hypotheses（竞争假设）
+至少 1 个 primary mechanism + 1 个 competing explanation，各含 evidence_for/against + falsification_condition。
+
+### Step 6 — Evidence Quality（证据质量评估）
+分级 HIGH / MEDIUM / LOW / INSUFFICIENT。INSUFFICIENT → 输出 `INSUFFICIENT_DIAGNOSTIC_EVIDENCE` → 设计 DIAGNOSTIC_EXPERIMENT。
+
+### Step 7 — Decide Next Scientific Question（决定下一个科学问题）
+不是"下一个参数是多少"，而是"下一实验应该区分什么机制"。
+
+### Step 8 — Design Falsification（设计证伪实验）
+提出可以证伪当前主要解释的实验设计。
+
+**只有完成以上 8 步，才允许进入 Plan 阶段。**
+
+### M7 禁止行为
+- ❌ Final metric → 直接调参数（跳过内部机制分析）
+- ❌ 只有 final EPE 就说"过拟合"或"LR过高"（无训练过程证据）
+- ❌ 连续 3+ 实验改同一参数但无新机制认识（PARAMETER_SWEEP_WITHOUT_MECHANISM）
+- ❌ Phase P0-P3 中未通过 Diagnostic Gate 就提 HYPERPARAMETER_SEARCH
+- ✅ 机制声明必须引用训练过程数据
+- ✅ 至少考虑 1 个竞争解释
+- ✅ 明确给出 falsification condition
+
 ## 必读文件（每轮第一动作）
 1. `state/context_bundle.md` —— **唯一入口**（context_builder 生成，已内嵌宪法摘要 / Goal /
    生效 Envelope / Best / 最近实验 / 记忆 / 代码结构 / 资源状态；不存在则先

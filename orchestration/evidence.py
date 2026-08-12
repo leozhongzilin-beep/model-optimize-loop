@@ -10,6 +10,15 @@
     "best": {"L2","PVB","EPE"},                # best checkpoint 指标（Q18 门槛）
     "per_testcase": [{"idx","L2","PVB","EPE"}, ...],  # 仅最终 epoch
     "finetuned_vs_initialized": {"L2_delta","EPE_delta"},
+    # M7: Extended telemetry fields (all optional — missing → INSUFFICIENT_DIAGNOSTIC_EVIDENCE)
+    "loss_component_curves": {stage: {term: [float]}},  # per-term loss trajectories
+    "gradient_norms": {stage: {epoch: {global, nn1, nn2}}},  # sparse gradient sampling
+    "update_ratios": {stage: {epoch: {nn1, nn2, full}}},  # update/weight ratio
+    "mask_statistics": {stage: {epoch: {mean, binary_fraction, ...}}},  # mask evolution
+    "per_testcase_detailed": [{idx, L2, PVB, EPE, pattern_type}],  # with pattern classification
+    "best_epoch_info": {epoch, step, metric},  # when was best checkpoint
+    "stage_transitions": [{from_stage, to_stage, metrics}],  # cross-stage error propagation
+    "numerical_health": {nan_count, inf_count, grad_clip_count, oom, peak_memory},
   }
 
 缺字段=信号：曲线/差值等可选字段缺失时 key 直接不出现（或 best 为 None），

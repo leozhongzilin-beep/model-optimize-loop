@@ -21,7 +21,9 @@ from orchestration.schema import (
     ConfirmRun,
     Decision,
     Diagnosis,
+    DiagnosticState,
     FalsificationRule,
+    REASONING_TYPES,
     ResearchGoal,
     utcnow_iso,
 )
@@ -321,6 +323,13 @@ def evaluate(
     root_direction: str | None = None,
     seed_noise_band: float = 0.02,
     max_attribution_rounds: int = 3,
+    # M7: Mechanism diagnosis
+    diagnostic_state: Any | None = None,
+    telemetry_level: int = -1,
+    envelope: dict[str, Any] | None = None,
+    has_mechanism_hypothesis: bool = False,
+    consecutive_param_sweeps: int = 0,
+    current_phase: str = "P0",
 ) -> Decision:
     """单轮实验决策（纯函数）。
 
@@ -367,6 +376,28 @@ def evaluate(
             evidence=[f"run_status={run_status}", "无有效指标可判定 → 自动回滚 (Spec §10.4)"],
             created_at=utcnow_iso(),
         )
+
+    # 0a) M7: Diagnostic Gate — block parameter scans without mechanism evidence
+    mechanism_decision = None
+    if experiment_type is not None and current_phase not in ("P4",):
+        # Check parameter sweep without mechanism
+        if consecutive_param_sweeps >= 3 and experiment_type == "HYPERPARAMETER_SEARCH":
+            if not has_mechanism_hypothesis:
+                return Decision(
+                    experiment_id=experiment_id,
+                    decision="REVISE_DIAGNOSIS",
+                    reason="PARAMETER_SWEEP_WITHOUT_MECHANISM",
+                    evidence=[
+                        f"连续 {consecutive_param_sweeps} 次 HYPERPARAMETER_SEARCH 无新机制认识",
+                        "禁止在无机制理解情况下连续扫参数（Phase P4 例外）",
+                    ],
+                    mechanism_decision="REVISE_DIAGNOSIS",
+                    created_at=utcnow_iso(),
+                )
+
+        # Check telemetry sufficiency for reasoning-type experiments
+        if experiment_type in REASONING_TYPES and telemetry_level < 1:
+            mechanism_decision = "REQUEST_DIAGNOSTIC_RUN"
 
     # 1) 硬约束
     hv = check_hard_constraints(result, goal)

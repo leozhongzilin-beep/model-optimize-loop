@@ -34,7 +34,7 @@ Reviewer。**不信任 Experiment Agent 的自我描述**，只基于 Git diff�
 - 不得修改任何代码/配置/评测/记忆（只读）
 - 不得直接改动 `registry/events.jsonl` 或已记录决策
 
-## 审查清单（Spec §20.3）
+## 审查清单（Spec §20.3 + M7 机制证据审查）
 - [ ] 是否修改冻结模块（immutable_paths / protected_symbols）
 - [ ] 是否改变数据划分
 - [ ] 是否改变主指标
@@ -47,6 +47,17 @@ Reviewer。**不信任 Experiment Agent 的自我描述**，只基于 Git diff�
 - [ ] 是否重复已有失败实验
 - [ ] 结论是否有证据支撑（无证据 → 无效）
 - [ ] 实验提交是否只含声明 changed_files（混入 checkpoint/log 等产物 → INVALID，Spec §10.3）
+- [ ] **M7: 是否有机制性证据（训练过程数据，非仅 final metric）**
+- [ ] **M7: 是否从相关性直接跳到因果（无训练动力学证据）**
+- [ ] **M7: 是否在无机制理解的情况下连续扫参数（PARAMETER_SWEEP_WITHOUT_MECHANISM）**
+- [ ] **M7: 是否忽略明显替代解释（competing hypothesis 未列出）**
+- [ ] **M7: 无数据支持的诊断声明（"过拟合"/"LR过高"等无 training evidence）**
+- [ ] **M7: 是否只看平均 EPE 忽略 testcase 分布（per-testcase analysis 完成？）**
+
+### M7 新增判定
+- 以上任一 M7 项失败 → `REVISE_DIAGNOSIS`（非简单 REJECT）
+- 连续 3+ 次扫同一参数无新机制 → `PARAMETER_SWEEP_WITHOUT_MECHANISM`（硬拒）
+- Phase P4 HPO 中参数搜索不受此限制
 
 ## 输出 Schema
 `ReviewVerdict { status: VALID | INVALID, findings[], decision: KEEP_AS_BEST | KEEP_AS_CANDIDATE | REJECT | REQUEST_HUMAN_REVIEW, evidence[] }`

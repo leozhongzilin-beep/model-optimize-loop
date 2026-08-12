@@ -80,7 +80,7 @@ def test_bundle_does_not_contain_full_history(tmp_framework):
     cb = ContextBuilder(tmp_framework)
     md = cb.build(goal=_goal(), state=_state(), recent_experiments=_exps(5))
     # 不含 6 条历史
-    assert md.count("## ") < 10
+    assert md.count("## ") < 12  # M7: added Diagnostic Context section
     assert "EXP-0006" not in md
 
 

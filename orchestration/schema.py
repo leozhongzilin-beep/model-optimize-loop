@@ -29,6 +29,8 @@ EXPERIMENT_TYPES = [
     "ABLATION",
     "REPRODUCIBILITY_CHECK",
     "CONFIRMATION_RUN",
+    "DIAGNOSTIC_EXPERIMENT",
+    "MECHANISM_ABLATION",
 ]
 
 RISK_LEVELS = ["L0", "L1", "L2", "L3", "L4", "L5"]
@@ -45,6 +47,7 @@ DECISION_TYPES = [
     "RUN_ABLATION",
     "CONTINUE_SEARCH",
     "REVISE_HYPOTHESIS",
+    "REVISE_DIAGNOSIS",
     "STOP_TARGET_REACHED",
     "STOP_BUDGET_EXHAUSTED",
     "REQUEST_HUMAN_REVIEW",
@@ -63,6 +66,8 @@ ExperimentType = Literal[
     "ABLATION",
     "REPRODUCIBILITY_CHECK",
     "CONFIRMATION_RUN",
+    "DIAGNOSTIC_EXPERIMENT",
+    "MECHANISM_ABLATION",
 ]
 
 RiskLevel = Literal["L0", "L1", "L2", "L3", "L4", "L5"]
@@ -76,6 +81,7 @@ DecisionType = Literal[
     "RUN_ABLATION",
     "CONTINUE_SEARCH",
     "REVISE_HYPOTHESIS",
+    "REVISE_DIAGNOSIS",
     "STOP_TARGET_REACHED",
     "STOP_BUDGET_EXHAUSTED",
     "REQUEST_HUMAN_REVIEW",
@@ -360,6 +366,136 @@ class Diagnosis(BaseModel):
 
 
 # --------------------------------------------------------------------------- #
+# Mechanism Diagnosis System (M7 — Mechanism-driven Scientific Diagnosis)
+# --------------------------------------------------------------------------- #
+
+MECHANISM_HYPOTHESIS_STATUSES = [
+    "HYPOTHESIS", "SUPPORTED", "CONFIRMED", "FALSIFIED", "INCONCLUSIVE",
+]
+MechanismHypothesisStatus = Literal[
+    "HYPOTHESIS", "SUPPORTED", "CONFIRMED", "FALSIFIED", "INCONCLUSIVE",
+]
+
+DIAGNOSTIC_STATUSES = [
+    "COMPLETE", "INCOMPLETE", "INSUFFICIENT_EVIDENCE",
+]
+DiagnosticStatus = Literal[
+    "COMPLETE", "INCOMPLETE", "INSUFFICIENT_EVIDENCE",
+]
+
+MECHANISM_DECISION_TYPES = [
+    "DIAGNOSTIC_COMPLETE",
+    "DIAGNOSTIC_INCOMPLETE",
+    "MECHANISM_SUPPORTED",
+    "MECHANISM_FALSIFIED",
+    "MECHANISM_INCONCLUSIVE",
+    "REQUEST_DIAGNOSTIC_RUN",
+    "REVISE_DIAGNOSIS",
+]
+MechanismDecisionType = Literal[
+    "DIAGNOSTIC_COMPLETE",
+    "DIAGNOSTIC_INCOMPLETE",
+    "MECHANISM_SUPPORTED",
+    "MECHANISM_FALSIFIED",
+    "MECHANISM_INCONCLUSIVE",
+    "REQUEST_DIAGNOSTIC_RUN",
+    "REVISE_DIAGNOSIS",
+]
+
+# Training dynamics classification labels (deterministic + statistical)
+TRAINING_DYNAMICS_CLASSIFICATIONS = [
+    "UNDERFITTING",
+    "OVERFITTING",
+    "UNDER_OPTIMIZATION",
+    "OVER_OPTIMIZATION",
+    "LOSS_IMBALANCE",
+    "GRADIENT_CONFLICT",
+    "GRADIENT_EXPLOSION",
+    "GRADIENT_VANISHING",
+    "PLATEAU",
+    "VALIDATION_REBOUND",
+    "OSCILLATION",
+    "STAGE_MISMATCH",
+    "DATA_MISMATCH",
+    "MODEL_CAPACITY_LIMIT",
+    "RESOURCE_LIMIT",
+    "UNKNOWN",
+]
+
+
+class MechanismHypothesis(BaseModel):
+    """A causal mechanism hypothesis explaining observed training behavior."""
+    hypothesis_id: str
+    claim: str  # what mechanism explains the observation
+    evidence_for: list[str] = Field(default_factory=list)
+    evidence_against: list[str] = Field(default_factory=list)
+    competing_explanations: list[str] = Field(default_factory=list)
+    confidence: float = Field(default=0.3, ge=0.0, le=1.0)
+    status: MechanismHypothesisStatus = "HYPOTHESIS"
+    lineage: list[str] = Field(default_factory=list)  # experiment IDs
+    affected_stage: str | None = None  # stage1/stage2/stage3
+    affected_patterns: list[str] = Field(default_factory=list)
+    falsification_condition: str = ""
+
+
+class DiagnosticState(BaseModel):
+    """Per-experiment diagnostic completeness state."""
+    experiment_id: str
+    diagnostic_status: DiagnosticStatus = "INSUFFICIENT_EVIDENCE"
+    primary_mechanism: MechanismHypothesis | None = None
+    competing_hypotheses: list[MechanismHypothesis] = Field(default_factory=list)
+    missing_evidence: list[str] = Field(default_factory=list)
+    training_dynamics_classification: list[str] = Field(default_factory=list)
+    failure_modes: list[str] = Field(default_factory=list)
+    evidence_quality: Literal["HIGH", "MEDIUM", "LOW", "INSUFFICIENT"] = "INSUFFICIENT"
+
+
+class DiagnosisReport(BaseModel):
+    """Full mechanism diagnosis report (extends flat Diagnosis with structured analysis)."""
+    experiment_id: str
+    summary: str
+    failure_mode: FailureMode = "UNKNOWN"
+    findings: list[Finding] = Field(default_factory=list)
+    risks: list[Finding] = Field(default_factory=list)
+    next_hypotheses: list[str] = Field(default_factory=list)
+
+    # Training dynamics (stage-by-stage)
+    training_dynamics: dict[str, Any] = Field(default_factory=dict)
+
+    # Loss analysis
+    loss_analysis: dict[str, Any] = Field(default_factory=dict)
+
+    # Gradient analysis (optional — only for deep diagnostic experiments)
+    gradient_analysis: dict[str, Any] | None = None
+
+    # Optimizer behavior
+    optimizer_analysis: dict[str, Any] | None = None
+
+    # Generalization: train vs val divergence
+    generalization_analysis: dict[str, Any] = Field(default_factory=dict)
+
+    # Sample-level: per-testcase deltas vs parent
+    sample_analysis: dict[str, Any] = Field(default_factory=dict)
+
+    # Resource health
+    resource_analysis: dict[str, Any] = Field(default_factory=dict)
+
+    # Mechanism hypotheses
+    mechanism_hypotheses: list[MechanismHypothesis] = Field(default_factory=list)
+
+    # Diagnostic state
+    diagnostic_state: DiagnosticState | None = None
+
+    # Confidence in the primary mechanism explanation (0-1)
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+
+    # Recommended next experiment type
+    recommended_next_type: str = "DIAGNOSTIC_EXPERIMENT"
+
+    created_at: str | None = None
+
+
+# --------------------------------------------------------------------------- #
 # Decision (Spec §15.1)
 # --------------------------------------------------------------------------- #
 
@@ -373,6 +509,9 @@ class Decision(BaseModel):
     next_experiment: dict[str, Any] | None = None
     decided_by: str = "decision_engine"
     created_at: str | None = None
+    # M7: Mechanism diagnosis dimension (separate from model decision)
+    diagnostic_state: DiagnosticState | None = None
+    mechanism_decision: MechanismDecisionType | None = None
 
 
 # --------------------------------------------------------------------------- #
@@ -447,17 +586,17 @@ PHASE_ORDER = {pid: i for i, pid in enumerate(PHASE_IDS)}
 # Anything not in allowed is forbidden (hard constraint).
 PHASE_ALLOWED_TYPES: dict[str, set[str]] = {
     "P0": {"BASELINE_REPRODUCTION", "REPRODUCIBILITY_CHECK", "ABLATION",
-           "BUG_FIX", "RESOURCE_OPTIMIZATION"},
+           "BUG_FIX", "RESOURCE_OPTIMIZATION", "DIAGNOSTIC_EXPERIMENT", "MECHANISM_ABLATION"},
     "P1": {"ARCHITECTURE_CHANGE", "ABLATION", "CONFIRMATION_RUN",
-           "BUG_FIX", "RESOURCE_OPTIMIZATION"},
+           "BUG_FIX", "RESOURCE_OPTIMIZATION", "DIAGNOSTIC_EXPERIMENT", "MECHANISM_ABLATION"},
     "P2": {"TRAINING_STRATEGY_CHANGE", "ABLATION", "CONFIRMATION_RUN",
-           "BUG_FIX", "RESOURCE_OPTIMIZATION"},
+           "BUG_FIX", "RESOURCE_OPTIMIZATION", "DIAGNOSTIC_EXPERIMENT", "MECHANISM_ABLATION"},
     "P3": {"LOSS_CHANGE", "ABLATION", "CONFIRMATION_RUN",
-           "BUG_FIX", "RESOURCE_OPTIMIZATION"},
+           "BUG_FIX", "RESOURCE_OPTIMIZATION", "DIAGNOSTIC_EXPERIMENT", "MECHANISM_ABLATION"},
     "P4": {"HYPERPARAMETER_SEARCH", "ABLATION", "CONFIRMATION_RUN",
-           "BUG_FIX", "RESOURCE_OPTIMIZATION"},
+           "BUG_FIX", "RESOURCE_OPTIMIZATION", "DIAGNOSTIC_EXPERIMENT", "MECHANISM_ABLATION"},
     "P5": {"CONFIRMATION_RUN", "REPRODUCIBILITY_CHECK",
-           "BUG_FIX", "RESOURCE_OPTIMIZATION"},
+           "BUG_FIX", "RESOURCE_OPTIMIZATION", "DIAGNOSTIC_EXPERIMENT", "MECHANISM_ABLATION"},
 }
 
 # Supporting calibration: limited parameter tuning allowed for fair comparison.

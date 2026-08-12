@@ -186,11 +186,38 @@ class ContextBuilder:
                 lines.append(f"- {k}: {v}")
         else:
             lines.append("- 未采集")
+        # M7: Diagnostic context (mechanism hypotheses + unresolved causes)
         lines += [
             "",
-            "## 9. 本轮到读（最小集）",
+            "## 9. Diagnostic Context (M7)",
+        ]
+        try:
+            from orchestration.mechanism_memory import MechanismStore
+            store = MechanismStore(self.root)
+            active = store.list_active_hypotheses()
+            if active:
+                lines.append("- **Active Mechanism Hypotheses:**")
+                for h in active[:5]:
+                    lines.append(
+                        f"  - `{h.get('hypothesis_id')}` [{h.get('status')}] "
+                        f"conf={h.get('confidence', 0):.2f}: {h.get('claim', '')[:120]}"
+                    )
+            else:
+                lines.append("- **Active Mechanism Hypotheses:** 无（首轮或未记录）")
+        except Exception:
+            lines.append("- **Active Mechanism Hypotheses:** 无法加载")
+
+        # Unresolved causes from state blacklist
+        if state.blacklist:
+            lines.append(f"- **已排除方向 (blacklist):** {state.blacklist}")
+        lines.append(f"- **归因预算:** {state.attribution_rounds} 轮已消耗")
+
+        lines += [
+            "",
+            "## 10. 本轮到读（最小集）",
             "- 本 bundle = **唯一入口**（已内嵌宪法摘要 / Goal / Envelope / Best / 最近实验 / 记忆 / 代码结构 / 资源状态）",
             f"- `skills/{current_skill}/SKILL.md`（本轮角色协议）",
+            f"- `memory/diagnostic_playbook.yaml`（症状→诊断流程）",
             "- 按需补充（仅当 bundle 缺失关键字段时）：`state/research_goal.json` / `state/research_state.json` / 生效 policy",
             "",
         ]
