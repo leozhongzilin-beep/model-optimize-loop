@@ -1,0 +1,258 @@
+# M7: diagnostic_playbook — Structured diagnostic procedures for common symptoms.
+# The Experiment Agent MUST consult this playbook when encountering a symptom.
+# Each symptom has: checks to run, possible causes, and disambiguation logic.
+
+symptoms:
+
+  # ---- Training dynamics symptoms ----
+
+  loss_not_decreasing:
+    check:
+      - learning_rate_curve
+      - grad_norm
+      - update_ratio
+      - optimizer_state
+      - numerical_health
+    possible_causes:
+      - GRADIENT_VANISHING
+      - UNDER_OPTIMIZATION
+      - MODEL_CAPACITY_LIMIT
+      - DATA_ISSUE
+    disambiguation:
+      - if: "grad_norm < 1e-7"
+        likely: GRADIENT_VANISHING
+        next: "check activation functions, residual connections, normalization"
+      - if: "update_ratio < 1e-4 AND grad_norm > 1e-5"
+        likely: UNDER_OPTIMIZATION
+        next: "increase LR or check scheduler configuration"
+      - if: "train_loss already very low"
+        likely: MODEL_CAPACITY_LIMIT
+        next: "model has reached its capacity — architecture needs expansion, not just more optimization"
+
+  train_improving_but_val_not:
+    check:
+      - train_val_divergence
+      - loss_metric_correlation
+      - per_testcase_errors
+      - epoch_best_vs_final
+    possible_causes:
+      - OVERFITTING
+      - LOSS_METRIC_MISALIGNMENT
+      - DATA_DISTRIBUTION_SHIFT
+    disambiguation:
+      - if: "final_worse_than_best AND train_still_declining AND train_not_diverging"
+        likely: OVERFITTING
+        next: "add regularization, reduce epochs, or increase data augmentation"
+      - if: "train_loss_correlates_poorly_with_epe"
+        likely: LOSS_METRIC_MISALIGNMENT
+        next: "analyze which loss terms correlate with EPE; redesign loss"
+      - if: "val_set_different_from_train"
+        likely: DATA_DISTRIBUTION_SHIFT
+        next: "check if val set has different pattern distribution than train set"
+
+  validation_plateau:
+    check:
+      - learning_rate_curve
+      - grad_norm
+      - update_ratio
+      - loss_components_trajectory
+      - train_val_gap
+    possible_causes:
+      - UNDER_OPTIMIZATION
+      - MODEL_CAPACITY_LIMIT
+      - LOSS_METRIC_MISALIGNMENT
+      - LOSS_IMBALANCE
+    disambiguation:
+      - if: "update_ratio < 1e-4 AND grad_norm > 1e-5 AND loss_still_declining"
+        likely: UNDER_OPTIMIZATION
+        next: "increase LR or reduce scheduler patience"
+      - if: "train_loss_low AND val_loss_high"
+        likely: MODEL_CAPACITY_LIMIT
+        next: "increase model capacity (wider/deeper) or add more expressive layers"
+      - if: "dominant_loss_term_uncorrelated_with_epe"
+        likely: LOSS_METRIC_MISALIGNMENT
+        next: "the loss being optimized is not the one driving EPE — redesign loss weights"
+
+  epe_plateau_while_loss_improves:
+    check:
+      - loss_metric_correlation
+      - per_testcase_errors
+      - mask_binarization
+      - edge_loss_trajectory
+    possible_causes:
+      - LOSS_METRIC_MISALIGNMENT
+      - THRESHOLD_EFFECT
+      - BINARIZATION_FAILURE
+      - DOMINANT_TERM_NOT_EPE_RELEVANT
+    disambiguation:
+      - if: "l2_loss_improving AND epe_not_improving"
+        likely: LOSS_METRIC_MISALIGNMENT
+        next: "L2 and EPE have different spatial sensitivity — check which loss terms correlate with EPE"
+      - if: "mask_gray_fraction_high"
+        likely: BINARIZATION_FAILURE
+        next: "improve binarization: increase beta, add binarization loss weight"
+      - if: "cheap_term_dominates_objective"
+        likely: DOMINANT_TERM_NOT_EPE_RELEVANT
+        next: "rebalance loss weights to give more emphasis to EPE-correlated terms"
+
+  # ---- Optimization symptoms ----
+
+  gradient_explosion:
+    check:
+      - grad_norm_trajectory
+      - grad_clip_count
+      - nan_count
+      - lr_schedule
+    possible_causes:
+      - LR_TOO_HIGH
+      - NUMERICAL_INSTABILITY
+      - UNSTABLE_LOSS_TERM
+    disambiguation:
+      - if: "spike_after_lr_increase"
+        likely: LR_TOO_HIGH
+        next: "reduce LR or use warmup"
+      - if: "specific_loss_term_causing_spike"
+        likely: UNSTABLE_LOSS_TERM
+        next: "check that loss term — may need clipping or reformulation"
+      - if: "NaN_after_spike"
+        likely: NUMERICAL_INSTABILITY
+        next: "add gradient clipping, check for division by zero in loss"
+
+  gradient_vanishing:
+    check:
+      - grad_norm_trajectory
+      - activation_stats
+      - dead_activation_fraction
+    possible_causes:
+      - SATURATED_ACTIVATIONS
+      - TOO_DEEP_NETWORK
+      - LR_TOO_LOW
+    disambiguation:
+      - if: "dead_activation_fraction > 0.5"
+        likely: SATURATED_ACTIVATIONS
+        next: "check activation functions, add residual connections, use different normalization"
+      - if: "early_layers_normal AND late_layers_zero"
+        likely: TOO_DEEP_NETWORK
+        next: "reduce depth or add skip connections"
+
+  # ---- Stage-specific symptoms ----
+
+  s1_amplitude_error_high:
+    check:
+      - amp_l2_curve
+      - amp_l1_curve
+      - amp_norm
+    possible_causes:
+      - NN1_CAPACITY_LIMIT
+      - AMPLITUDE_NORMALIZATION_ISSUE
+      - TRAINING_INSUFFICIENT
+    disambiguation:
+      - if: "amp_norm > 0.2"
+        likely: AMPLITUDE_NORMALIZATION_ISSUE
+        next: "check amplitude normalization; NN1 may be predicting wrong scale"
+      - if: "amp_l2_plateau_early"
+        likely: NN1_CAPACITY_LIMIT
+        next: "widen or deepen NN1; check if larger architectures help"
+
+  s2_phase_error_high:
+    check:
+      - phase_loss_curve
+      - amp_weighted_phase_error
+    possible_causes:
+      - NN2_CAPACITY_LIMIT
+      - PHASE_WRAPPING_ISSUE
+      - LOW_AMPLITUDE_NOISE
+    disambiguation:
+      - if: "high_amp_regions_good AND low_amp_regions_bad"
+        likely: LOW_AMPLITUDE_NOISE
+        next: "low-amplitude regions have weak physical significance — may be acceptable"
+      - if: "phase_loss_plateau"
+        likely: NN2_CAPACITY_LIMIT
+        next: "widen or deepen NN2"
+
+  s3_optimization_insufficient:
+    check:
+      - loss_components
+      - grad_norm
+      - update_ratio
+      - lr_schedule
+      - best_epoch_vs_final
+    possible_causes:
+      - UNDER_OPTIMIZATION
+      - EPOCHS_TOO_FEW
+      - LR_SCHEDULE_TOO_AGGRESSIVE
+    disambiguation:
+      - if: "loss_still_declining_at_end AND update_ratio_low"
+        likely: UNDER_OPTIMIZATION
+        next: "increase LR or epochs"
+      - if: "late_lr_near_zero"
+        likely: LR_SCHEDULE_TOO_AGGRESSIVE
+        next: "use gentler decay or cosine schedule"
+
+  s3_oom:
+    check:
+      - model_size_params
+      - batch_size
+      - peak_memory_per_stage
+      - gradient_accumulation_steps
+    possible_causes:
+      - RESOURCE_LIMIT
+    next: "reduce batch_size, enable gradient accumulation, or use smaller model variant"
+    note: "OOM is RESOURCE_LIMIT, not architecture failure. Do not use OOM as evidence against an architecture."
+
+  # ---- Metric symptoms ----
+
+  seed_variance_high:
+    check:
+      - per_seed_metrics
+      - initialization_sensitivity
+      - training_length
+    possible_causes:
+      - UNDER_CONVERGENCE
+      - UNSTABLE_OPTIMIZATION
+      - INHERENT_STOCHASTICITY
+    disambiguation:
+      - if: "std_across_seeds > 0.05 * mean"
+        likely: UNDER_CONVERGENCE
+        next: "increase epochs or LR to reduce seed dependence"
+      - if: "all_seeds_eventually_converge_to_similar_value"
+        likely: UNDER_CONVERGENCE
+        next: "just need more training epochs"
+      - if: "stable_across_seeds_but_different_final_values"
+        likely: INHERENT_STOCHASTICITY
+        next: "use multi-seed ensemble or increase seed count for evaluation"
+
+  dense_vs_isolated_tradeoff:
+    check:
+      - per_testcase_delta
+      - pattern_type_classification
+      - per_pattern_epe
+    possible_causes:
+      - OBJECTIVE_IMBALANCE
+      - RECEPTIVE_FIELD_MISMATCH
+      - CAPACITY_MISMATCH
+    disambiguation:
+      - if: "dense_improved AND isolated_degraded"
+        likely: OBJECTIVE_IMBALANCE
+        next: "current loss favors dense patterns at expense of isolated — rebalance weights"
+      - if: "large_kernel_helps_dense AND small_kernel_helps_isolated"
+        likely: RECEPTIVE_FIELD_MISMATCH
+        next: "consider multi-scale architecture"
+
+  binarization_failure:
+    check:
+      - mask_gray_fraction
+      - mask_binary_fraction
+      - beta_schedule
+      - bin_loss_weight
+    possible_causes:
+      - BETA_TOO_LOW
+      - BIN_LOSS_WEIGHT_TOO_LOW
+      - BINARIZATION_ALREADY_SATURATED
+    disambiguation:
+      - if: "gray_fraction > 0.2"
+        likely: BETA_TOO_LOW
+        next: "increase beta_end or bin_loss weight"
+      - if: "binary_fraction > 0.95 AND gray_fraction < 0.05 AND epe_still_bad"
+        likely: BINARIZATION_ALREADY_SATURATED
+        next: "binarization is not the problem — look at other loss terms"
