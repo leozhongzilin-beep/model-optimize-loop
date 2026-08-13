@@ -11,6 +11,8 @@ state/research_state.json
 state/active_run.json
 state/worktree_state.json
 state/context_bundle.md
+state/.server_config.json           # 远程服务器配置（含凭据，仅本机保留）
+state/.sl_ilt_deploy_fingerprint.json  # 部署指纹（运行时生成）
 registry/experiments.db
 registry/events.jsonl
 registry/results.tsv
@@ -20,3 +22,5 @@ logs/
 # ---- 报告/产物 ----
 reports/
 *.log
+sesion-*.txt        # Claude Code 会话记录（误提交产物，不入库）
+*.upstream          # 合并冲突备份（工具生成的临时文件）
