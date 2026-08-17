@@ -142,14 +142,16 @@ class Preflight:
         framework_root: str | Path,
         domain_repo_root: str | Path | None = None,
         config_validator: ConfigValidator | None = None,
+        state_dir: str | Path | None = None,
     ):
         self.root = Path(framework_root)
         self.domain_root = Path(domain_repo_root) if domain_repo_root else self._resolve_domain_root()
         self.config_validator = config_validator
         self.immutable = load_yaml(self.root / "constitution" / "immutable_paths.yaml")
         self.protected = load_yaml(self.root / "constitution" / "protected_symbols.yaml")
-        self._baseline_file = self.root / "state" / "protected_symbol_baseline.json"
-        self._manifest_file = self.root / "state" / "constitution_manifest.json"
+        baseline_root = Path(state_dir) if state_dir is not None else self.root / "state"
+        self._baseline_file = baseline_root / "protected_symbol_baseline.json"
+        self._manifest_file = baseline_root / "constitution_manifest.json"
 
     def _resolve_domain_root(self) -> Path:
         try:
@@ -228,6 +230,7 @@ class Preflight:
         if not self._manifest_file.exists():
             import json
 
+            self._manifest_file.parent.mkdir(parents=True, exist_ok=True)
             with self._manifest_file.open("w", encoding="utf-8") as f:
                 json.dump(current, f, ensure_ascii=False, indent=2)
             return {"name": "constitution_manifest", "status": "PASS", "detail": "首轮记录 manifest"}
