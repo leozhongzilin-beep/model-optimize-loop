@@ -1,0 +1,25 @@
+schema_version: "1.0"
+project_id: "lpd-ilt"
+goal_id: "GOAL-ILT-001"
+adapter: "config_seed_sweep"
+
+# Leave this null when each user passes --workspace-root on the command line.
+# A team member may instead put an absolute path to their own repository here.
+workspace_root: null
+
+runner:
+  module: "pw_lpd_ilt.run_experiment"
+
+experiment:
+  search_space: "pw_lpd_ilt/configs/search_space_seedavg.json"
+  fixed_protocol: "pw_lpd_ilt/configs/fixed_protocol.json"
+
+results:
+  root: "runs/agent_experiments"
+  result_file: "result.json"
+  config_file: "generated_config.json"
+
+bundle:
+  # Generic projects should export evidence from model-optimize-loop's registry.
+  # The legacy direct LithoBench scanner remains available as lithobench_results.
+  exporter: "registry"
