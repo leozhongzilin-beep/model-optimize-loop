@@ -6,7 +6,6 @@ Run: python -m pytest tests/test_mechanism_diagnosis.py -v
 
 from __future__ import annotations
 
-import math
 import sys
 from pathlib import Path
 
@@ -23,11 +22,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 def test_telemetry_schema():
     """Telemetry data classes can be instantiated with valid data."""
     from orchestration.training_telemetry import (
-        LossComponents,
-        GradientNormSnapshot,
-        UpdateRatio,
         ExperimentTelemetry,
+        GradientNormSnapshot,
+        LossComponents,
         TelemetryConfig,
+        UpdateRatio,
     )
 
     loss = LossComponents(total=0.05, l2=0.03, pvb=0.02)
@@ -219,7 +218,11 @@ def test_training_curve_segmentation():
 
 def test_plateau_detection():
     """Plateau regions are detected in flat loss curves."""
-    from orchestration.training_dynamics_analyzer import classify_plateau, segment_curve, DynamicsThresholds
+    from orchestration.training_dynamics_analyzer import (
+        DynamicsThresholds,
+        classify_plateau,
+        segment_curve,
+    )
 
     thresholds = DynamicsThresholds(plateau_epsilon=0.01, plateau_fraction=0.15)
     # Flat region at end
@@ -239,7 +242,10 @@ def test_plateau_detection():
 
 def test_validation_rebound():
     """Validation rebound (worsening after best) is detected."""
-    from orchestration.training_dynamics_analyzer import classify_validation_rebound, DynamicsThresholds
+    from orchestration.training_dynamics_analyzer import (
+        DynamicsThresholds,
+        classify_validation_rebound,
+    )
 
     thresholds = DynamicsThresholds(val_rebound_k=2)
     eval_curve = [
@@ -545,7 +551,7 @@ def test_diagnostic_playbook_exists():
 def test_parameter_sweep_rejection():
     """Consecutive parameter sweeps without mechanism are rejected."""
     from orchestration.decision_engine import evaluate
-    from orchestration.schema import ResearchGoal, MetricDef
+    from orchestration.schema import MetricDef, ResearchGoal
 
     goal = ResearchGoal(
         goal_id="GOAL-TEST",
@@ -578,7 +584,7 @@ def test_parameter_sweep_rejection():
 def test_p4_hpo_legal():
     """In Phase 4, parameter sweeps ARE allowed even without mechanism."""
     from orchestration.decision_engine import evaluate
-    from orchestration.schema import ResearchGoal, MetricDef
+    from orchestration.schema import MetricDef, ResearchGoal
 
     goal = ResearchGoal(
         goal_id="GOAL-TEST",
@@ -611,7 +617,7 @@ def test_p4_hpo_legal():
 def test_context_includes_mechanisms():
     """Context builder includes active mechanism hypotheses."""
     from orchestration.context_builder import ContextBuilder
-    from orchestration.schema import ResearchGoal, ResearchState, MetricDef
+    from orchestration.schema import MetricDef, ResearchGoal, ResearchState
 
     goal = ResearchGoal(
         goal_id="GOAL-TEST",
@@ -633,7 +639,7 @@ def test_context_includes_mechanisms():
 
 def test_historical_telemetry_not_fabricated():
     """build_telemetry_from_envelope does NOT fabricate missing data."""
-    from orchestration.training_telemetry import build_telemetry_from_envelope, telemetry_available
+    from orchestration.training_telemetry import build_telemetry_from_envelope
 
     # Minimal historical envelope (only final metrics)
     envelope = {
@@ -693,7 +699,7 @@ def test_oracle_no_official_eval():
     # but envelope.best/final use standard evaluation pipeline only.
     # The contract is verified in schema: DiagnosisReport fields don't feed
     # into Decision (which uses standard metrics).
-    from orchestration.schema import DiagnosisReport, Decision
+    from orchestration.schema import Decision, DiagnosisReport
 
     report = DiagnosisReport(
         experiment_id="TEST-028",
@@ -708,6 +714,8 @@ def test_oracle_no_official_eval():
         evidence=["oracle EPE=2.5 is diagnostic-only, not used for official ranking"],
         mechanism_decision="DIAGNOSTIC_COMPLETE",
     )
+
+    assert report.training_dynamics["oracle_amplitude_epe"] == 2.5
 
     # Oracle data in diagnosis, not in decision's metric comparison
     assert decision.mechanism_decision is not None
@@ -738,17 +746,14 @@ def test_evaluation_contract_unchanged():
 
 def test_full_pipeline_integration(tmp_path):
     """Complete pipeline: telemetry → envelope → gate → diagnosis → decision."""
-    from orchestration.training_telemetry import (
-        ExperimentTelemetry,
-        TelemetryConfig,
-        build_telemetry_from_envelope,
-        telemetry_available,
-        telemetry_sufficient_for_mechanism,
-    )
     from orchestration.diagnostic_gate import check_diagnostic_gate
-    from orchestration.training_dynamics_analyzer import analyze_training_dynamics
     from orchestration.loss_contribution_analyzer import analyze_loss_contributions
     from orchestration.stage_analyzer import diagnose_all_stages
+    from orchestration.training_dynamics_analyzer import analyze_training_dynamics
+    from orchestration.training_telemetry import (
+        build_telemetry_from_envelope,
+        telemetry_available,
+    )
 
     # 1) Build telemetry
     envelope = {
@@ -858,7 +863,7 @@ def test_full_pipeline_integration(tmp_path):
 # --------------------------------------------------------------------------- #
 
 try:
-    import yaml  # noqa: F811
+    import yaml  # noqa: F401
     _has_yaml = True
 except ImportError:
     _has_yaml = False

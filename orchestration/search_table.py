@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from typing import Any
 
 
@@ -40,7 +39,7 @@ def build_feature_table(
 
         # Metrics
         metrics = registry.get_metrics(exp_id) or {}
-        per_tc = metrics.pop("per_testcase", [])
+        metrics.pop("per_testcase", None)
 
         # Decision
         dec_rows = conn.execute(
@@ -49,7 +48,7 @@ def build_feature_table(
             (exp_id,),
         ).fetchall()
         decision = dec_rows[0][0] if dec_rows else "unknown"
-        reason = dec_rows[0][1] if dec_rows else ""
+        # The latest reason is intentionally omitted from the compact search-table row.
         outcome = dec_rows[0][2] if dec_rows else ""
 
         row = {
@@ -94,13 +93,13 @@ def to_dataframe(table: list[dict]):
 
 def feature_matrix(table: list[dict], param_keys: list[str],
                    metric_key: str = "EPE") -> tuple:
-    """Extract (X, y) feature matrix for HPO.
+    """Extract (x, y) feature matrix for HPO.
 
-    X: parameter values (list of lists)
+    x: parameter values (list of lists)
     y: metric values
-    Returns (X, y, valid_rows) where valid_rows filters out missing values.
+    Returns (x, y, valid_rows) where valid_rows filters out missing values.
     """
-    X, y, valid = [], [], []
+    x, y, valid = [], [], []
     for row in table:
         metrics = row.get("metrics", {})
         if metric_key not in metrics:
@@ -115,7 +114,7 @@ def feature_matrix(table: list[dict], param_keys: list[str],
             params.append(float(val) if isinstance(val, (int, float)) else 0.0)
         if missing:
             continue
-        X.append(params)
+        x.append(params)
         y.append(float(metrics[metric_key]))
         valid.append(row)
-    return X, y, valid
+    return x, y, valid

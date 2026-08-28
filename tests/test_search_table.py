@@ -1,13 +1,13 @@
 """Test Structured Search Table + HPO Adapter."""
-import json
-from pathlib import Path
 import sys
+from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from orchestration.hpo_adapter import HPOAdapter, HPOSearchSpace, RandomSearch
 from orchestration.registry import Registry
-from orchestration.search_table import build_feature_table, filter_by_phase, feature_matrix
-from orchestration.hpo_adapter import HPOSearchSpace, RandomSearch, HPOAdapter
 from orchestration.schema import ExperimentRecord, utcnow_iso
+from orchestration.search_table import build_feature_table, feature_matrix, filter_by_phase
 
 
 class TestSearchTable:
@@ -42,8 +42,8 @@ class TestSearchTable:
             {"experiment_id": "A", "param_lr": 1e-4, "param_wd": 0.0, "metrics": {"EPE": 6.0}},
             {"experiment_id": "B", "param_lr": 2e-4, "param_wd": 0.01, "metrics": {"EPE": 5.0}},
         ]
-        X, y, valid = feature_matrix(table, ["lr", "wd"])
-        assert len(X) == 2
+        x, y, valid = feature_matrix(table, ["lr", "wd"])
+        assert len(x) == 2
         assert len(y) == 2
         assert y[0] == 6.0
 

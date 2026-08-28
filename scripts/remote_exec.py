@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Remote execution helper — reads server config from state/.server_config.json."""
-import json, sys, io
+import io
+import json
+import sys
 from pathlib import Path
+
 import paramiko
+
 
 def load_config():
     cfg_path = Path(__file__).resolve().parent.parent / "state" / ".server_config.json"
@@ -26,7 +30,8 @@ def run_check(cfg):
     _, out, err = c.exec_command("bash /tmp/server_setup_check.sh", timeout=30)
     print(out.read().decode())
     e = err.read().decode()
-    if e: print("STDERR:", e)
+    if e:
+        print("STDERR:", e)
     c.close()
 
 def run_cmd(cfg, command):
@@ -35,7 +40,8 @@ def run_cmd(cfg, command):
     _, out, err = c.exec_command(command, timeout=60)
     print(out.read().decode())
     e = err.read().decode()
-    if e: print("STDERR:", e)
+    if e:
+        print("STDERR:", e)
     c.close()
 
 def upload_file(cfg, local, remote):
@@ -97,7 +103,8 @@ def action_install(cfg):
     _, out, err = c.exec_command("bash /tmp/server_install_deps.sh 2>&1", timeout=600)
     print(out.read().decode())
     e = err.read().decode()
-    if e: print("STDERR:", e)
+    if e:
+        print("STDERR:", e)
     c.close()
 
 def action_sync_project(cfg):
@@ -177,7 +184,8 @@ def action_sync_project(cfg):
     if opt_parents:
         mkdir_cmd = "mkdir -p " + " ".join(opt_parents)
         _, out, err = c.exec_command(mkdir_cmd, timeout=30)
-        out.read(); err.read()
+        out.read()
+        err.read()
 
     for local_path, remote_path in opt_files:
         try:

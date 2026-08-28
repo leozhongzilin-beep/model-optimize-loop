@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Step 1: Install PyTorch + DeepSpeed on remote server."""
-import json, sys, io
+import io
+import json
+import sys
 from pathlib import Path
+
 import paramiko
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')

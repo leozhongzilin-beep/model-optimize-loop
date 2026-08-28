@@ -1,10 +1,11 @@
 """Launch SE experiment on remote server via paramiko."""
-import json, sys, io
+import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 # Use remote_exec's connection logic
-from scripts.remote_exec import load_config, get_client
+from scripts.remote_exec import get_client, load_config
 
 cfg = load_config()
 c = get_client(cfg)

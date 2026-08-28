@@ -21,9 +21,7 @@ from orchestration.schema import (
     ConfirmRun,
     Decision,
     Diagnosis,
-    DiagnosticState,
     FalsificationRule,
-    REASONING_TYPES,
     ResearchGoal,
     utcnow_iso,
 )
@@ -378,7 +376,7 @@ def evaluate(
         )
 
     # 0a) M7: Diagnostic Gate — block parameter scans without mechanism evidence
-    mechanism_decision = None
+
     if experiment_type is not None and current_phase not in ("P4",):
         # Check parameter sweep without mechanism
         if consecutive_param_sweeps >= 3 and experiment_type == "HYPERPARAMETER_SEARCH":
@@ -395,9 +393,6 @@ def evaluate(
                     created_at=utcnow_iso(),
                 )
 
-        # Check telemetry sufficiency for reasoning-type experiments
-        if experiment_type in REASONING_TYPES and telemetry_level < 1:
-            mechanism_decision = "REQUEST_DIAGNOSTIC_RUN"
 
     # 1) 硬约束
     hv = check_hard_constraints(result, goal)

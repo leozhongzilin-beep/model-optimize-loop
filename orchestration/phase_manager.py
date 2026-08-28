@@ -23,13 +23,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from orchestration._common import load_yaml, write_yaml, load_json, write_json
+from orchestration._common import load_yaml, write_yaml
 from orchestration.schema import (
-    PHASE_IDS, PHASE_ORDER, PHASE_ALLOWED_TYPES,
-    SUPPORTING_CALIBRATION_SCOPE, PHASE_FROZEN_DECISIONS,
-    ResearchPlan, PhaseConfig, PhaseGate, utcnow_iso,
+    PHASE_ALLOWED_TYPES,
+    PHASE_IDS,
+    PHASE_ORDER,
+    SUPPORTING_CALIBRATION_SCOPE,
+    PhaseConfig,
+    ResearchPlan,
+    utcnow_iso,
 )
-
 
 # --------------------------------------------------------------------------- #
 # Default NH_ILT Research Plan
@@ -313,7 +316,7 @@ class PhaseManager:
         target_idx = PHASE_ORDER[target_phase]
 
         if target_idx >= current_idx:
-            return f"REOPEN_REJECTED: can only reopen to earlier phases"
+            return "REOPEN_REJECTED: can only reopen to earlier phases"
 
         if len(evidence) < 2:
             return "REOPEN_REJECTED: insufficient evidence (need >= 2 sources)"

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Patch pyilt/evaluation.py to fix GPU device placement."""
-import os, sys
+import os
 
 BASE = "/run/media/amd/2493748E7D182707/Dingyq/NH_ILT_2"
 fpath = os.path.join(BASE, "pyilt", "evaluation.py")

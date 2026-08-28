@@ -24,10 +24,9 @@ Design constraints:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field as _dc_field
-from pathlib import Path
+from dataclasses import dataclass
+from dataclasses import field as _dc_field
 from typing import Any
-
 
 # --------------------------------------------------------------------------- #
 # Telemetry data classes

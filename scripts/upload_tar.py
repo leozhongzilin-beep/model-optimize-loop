@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Upload project tar to server and extract."""
-import paramiko, json, sys, io, os
+import io
+import json
+import sys
 from pathlib import Path
+
+import paramiko
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 

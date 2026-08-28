@@ -1,8 +1,10 @@
 """One-shot: upload SE+MHSA scripts and launch both experiments.
 Run locally: python scripts/deploy_and_launch.py
 """
-import json, io, sys
+import io
+import json
 from pathlib import Path
+
 import paramiko
 
 ROOT = Path(__file__).resolve().parent.parent

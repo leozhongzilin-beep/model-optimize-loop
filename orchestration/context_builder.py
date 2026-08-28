@@ -217,7 +217,7 @@ class ContextBuilder:
             "## 10. 本轮到读（最小集）",
             "- 本 bundle = **唯一入口**（已内嵌宪法摘要 / Goal / Envelope / Best / 最近实验 / 记忆 / 代码结构 / 资源状态）",
             f"- `skills/{current_skill}/SKILL.md`（本轮角色协议）",
-            f"- `memory/diagnostic_playbook.yaml`（症状→诊断流程）",
+            "- `memory/diagnostic_playbook.yaml`（症状→诊断流程）",
             "- 按需补充（仅当 bundle 缺失关键字段时）：`state/research_goal.json` / `state/research_state.json` / 生效 policy",
             "",
         ]
@@ -240,7 +240,7 @@ class ContextBuilder:
             "",
             "# Phase Context",
             f"- **当前阶段**: {phase_ctx['current_phase']} — {phase_ctx['phase_name']}",
-            f"- **阶段目标**:",
+            "- **阶段目标**:",
         ]
         for obj in phase_ctx.get("phase_objective", []):
             phase_section.append(f"  - {obj}")

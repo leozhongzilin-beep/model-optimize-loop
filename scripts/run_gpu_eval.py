@@ -3,11 +3,13 @@
 
 Usage: python scripts/run_gpu_eval.py
 """
-import json, sys, io, os, time
+import io
+import json
+import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from remote_exec import load_config, get_client
+from remote_exec import get_client, load_config
 
 # Experiments to evaluate: (exp_dir, variant, variant_file, gpu_id)
 EXPERIMENTS = [
@@ -130,7 +132,7 @@ def main():
         try:
             meta = json.loads(out2.read().decode())
             img_size = meta.get('train_size', 512)
-        except:
+        except (json.JSONDecodeError, AttributeError, TypeError):
             img_size = 512
 
         script = EVAL_SCRIPT.format(

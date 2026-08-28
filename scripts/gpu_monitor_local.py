@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Monitor GPU 2,3 on remote server until both idle for 2+ minutes."""
-import paramiko, sys, io, json, time
+import io
+import json
+import sys
+import time
 from pathlib import Path
+
+import paramiko
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 

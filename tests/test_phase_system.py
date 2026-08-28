@@ -1,8 +1,5 @@
 """Test Phase System — schema, manager, gates, context filtering, preflight enforcement."""
-import json
-import os
 import sys
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -10,13 +7,16 @@ import pytest
 # Ensure the optimizer package is importable
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from orchestration._common import write_yaml
+from orchestration.phase_manager import DEFAULT_PLAN, PhaseManager
 from orchestration.schema import (
-    ResearchPlan, PhaseConfig, PhaseGate, ResearchState, BestRun, BestRunV2,
-    PHASE_IDS, PHASE_ORDER, PHASE_ALLOWED_TYPES, SUPPORTING_CALIBRATION_SCOPE,
+    PHASE_ALLOWED_TYPES,
+    PHASE_IDS,
+    BestRunV2,
+    PhaseConfig,
+    ResearchPlan,
+    ResearchState,
 )
-from orchestration.phase_manager import PhaseManager, DEFAULT_PLAN
-from orchestration._common import write_yaml, load_yaml
-
 
 # --------------------------------------------------------------------------- #
 # 1. Schema Validation
@@ -311,8 +311,8 @@ class TestPhaseRebase:
 class TestPreflightPhaseCheck:
     def test_phase_check_in_preflight(self, tmp_path):
         """Verify preflight includes phase policy check."""
-        from orchestration.preflight import Preflight
         from orchestration.phase_manager import PhaseManager
+        from orchestration.preflight import Preflight
 
         d = tmp_path / "state"
         d.mkdir(parents=True)

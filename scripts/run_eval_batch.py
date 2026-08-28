@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Batch evaluation of experiment checkpoints on remote server using lithobench/test.py."""
-import json, sys, io, time
+import io
+import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from remote_exec import load_config, get_client
+from remote_exec import get_client, load_config
 
 EXPERIMENTS = [
     # (exp_dir, variant, variant_file)
